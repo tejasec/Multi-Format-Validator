@@ -1,0 +1,10 @@
+pypdf
+# Day 2 / Day 3 dependencies (uncomment as each stage is wired):
+# strands-agents
+# opensearch-py
+# llama-index
+# firecrawl-py
+# fastembed
+# crewai
+# stagehand
+# nest-asyncio

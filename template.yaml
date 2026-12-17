@@ -1,0 +1,72 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Autonomous Corrective RAG & Web Action Agent (Winter Hacks)
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 120
+    MemorySize: 1024
+    Environment:
+      Variables:
+        OPENSEARCH_URL: http://host.docker.internal:9200
+        OLLAMA_BASE_URL: http://host.docker.internal:11434
+        FIRECRAWL_API_KEY: !Ref FirecrawlApiKey
+        OPENAI_API_KEY: !Ref OpenAiApiKey
+  Api:
+    Cors:
+      AllowMethods: "'GET,POST,OPTIONS'"
+      AllowHeaders: "'Content-Type,Authorization'"
+      AllowOrigin: "'*'"
+
+Parameters:
+  FirecrawlApiKey:
+    Type: String
+    Default: ""
+    NoEcho: true
+  OpenAiApiKey:
+    Type: String
+    Default: ""
+    NoEcho: true
+
+Resources:
+  HealthFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: health.lambda_handler
+      Events:
+        HealthApi:
+          Type: Api
+          Properties:
+            Path: /health
+            Method: get
+
+  IngestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: ingest.lambda_handler
+      Events:
+        IngestApi:
+          Type: Api
+          Properties:
+            Path: /ingest
+            Method: post
+
+  RunFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: run.lambda_handler
+      Events:
+        RunApi:
+          Type: Api
+          Properties:
+            Path: /run
+            Method: post
+
+Outputs:
+  ApiUrl:
+    Description: Local or deployed API Gateway endpoint URL
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/"
