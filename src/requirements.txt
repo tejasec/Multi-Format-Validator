@@ -1,10 +1,11 @@
-pypdf
-# Day 2 / Day 3 dependencies (uncomment as each stage is wired):
-# strands-agents
-# opensearch-py
-# llama-index
-# firecrawl-py
-# fastembed
-# crewai
-# stagehand
-# nest-asyncio
+pypdf>=4.0.0
+python-docx>=1.1.0
+opensearch-py>=2.4.0
+requests>=2.31.0
+firecrawl-py>=2.0.0
+fastembed>=0.3.1
+strands-agents>=1.0.0
+ollama>=0.4.0
+openai>=1.0.0
+# Companion browser worker dependencies live in worker/requirements.txt:
+# crewai, stagehand, playwright, nest-asyncio

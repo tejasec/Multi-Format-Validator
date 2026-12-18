@@ -1,16 +1,23 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: Autonomous Corrective RAG & Web Action Agent (Winter Hacks)
+Description: Multi-Format Input Validator & Gap/Fact-Checker (Winter Hacks 2026)
 
 Globals:
   Function:
     Runtime: python3.12
     Timeout: 120
-    MemorySize: 1024
+    MemorySize: 2048
     Environment:
       Variables:
         OPENSEARCH_URL: http://host.docker.internal:9200
+        OPENSEARCH_REFERENCE_INDEX: validator-reference
+        OPENSEARCH_TARGET_INDEX: validator-target
         OLLAMA_BASE_URL: http://host.docker.internal:11434
+        OLLAMA_MODEL: qwen3:4b
+        STAGEHAND_WORKER_URL: http://host.docker.internal:8001
+        FASTEMBED_MODEL: BAAI/bge-large-en-v1.5
+        VERBOSE: "true"
+        LOG_LEVEL: INFO
         FIRECRAWL_API_KEY: !Ref FirecrawlApiKey
         OPENAI_API_KEY: !Ref OpenAiApiKey
   Api:

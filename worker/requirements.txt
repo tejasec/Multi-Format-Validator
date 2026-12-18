@@ -1,0 +1,6 @@
+crewai>=0.141.0
+stagehand>=0.4.0
+playwright>=1.40.0
+nest-asyncio>=1.6.0
+requests>=2.31.0
+python-dotenv>=1.0.0
