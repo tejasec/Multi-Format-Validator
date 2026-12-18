@@ -7,5 +7,5 @@ __pycache__/
 venv/
 .pytest_cache/
 .DS_Store
-
-AGENTS.md
+frontend/node_modules/
+frontend/dist/

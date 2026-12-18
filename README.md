@@ -37,7 +37,12 @@ Event organizers, students, and teams upload trusted reference docs (`reference`
      --parameter-overrides FirecrawlApiKey="$FIRECRAWL_API_KEY" OpenAiApiKey="$OPENAI_API_KEY"
    ```
    *(On Linux Docker Engine, `--add-host host.docker.internal:host-gateway` lets the Lambda container reach OpenSearch on port `9200`. If host firewall blocks bridge traffic to Ollama `:11434` or the worker `:8001`, allow the Docker bridge interface or run Ollama with `OLLAMA_HOST=0.0.0.0:11434`.)*
-5. Run tests:
+5. Start the Vite + React + Tailwind frontend:
+   ```bash
+   cd frontend && npm install && npm run dev
+   ```
+   Open `http://localhost:5173` (Vite proxies `/api/*` → `http://localhost:3000/*`).
+6. Run tests:
    ```bash
    .venv/bin/pytest tests/test_phase1_ingest.py -v -s
    .venv/bin/pytest tests/test_phase2_pipeline.py -v -s
