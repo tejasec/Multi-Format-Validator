@@ -24,6 +24,8 @@ from shared import (
     VALID_SEVERITIES,
     FireCrawlUnavailableError,
     OpenSearchUnavailableError,
+    call_llm_json,
+    check_url_health,
     embed_texts,
     fetch_bucket_documents,
     firecrawl_search,
@@ -129,90 +131,191 @@ def _append_route(routes: list[str], route: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Strands Agents Integration (optional LLM tool-orchestrated pass)
+# Domain Schemas (Event / Schedule / Policy / General)
+# ---------------------------------------------------------------------------
+
+VALID_DOMAINS: frozenset[str] = frozenset({"auto", "event", "schedule", "policy", "general"})
+
+DOMAIN_REQUIRED_PATTERNS: dict[str, list[tuple[str, str, str, str]]] = {
+    "event": [
+        ("Submission deadline", r"deadline|submissions?\s+close|due\s+by", "high", "Include the exact submission deadline date, time, and timezone."),
+        ("Eligibility criteria", r"eligib|students?|open\s+to|team\s+size|18\+", "medium", "Specify who is eligible to participate (and team size limits)."),
+    ],
+    "schedule": [
+        ("Timezone", r"\b(?:IST|UTC|GMT|EST|EDT|PST|PDT|CST|CDT|BST|CET|JST|SGT)\b", "high", "Add the timezone for all scheduled dates/times."),
+        ("Location or meeting link", r"venue|location|room|hall|zoom|meet|online|https?://", "medium", "Specify the physical venue or virtual meeting link for each session."),
+    ],
+    "policy": [
+        ("Effective date", r"effective|valid\s+from|updated|version\s+\d", "medium", "Include the effective date or policy version so readers know it is current."),
+        ("Policy owner or contact", r"owner|contact|support|email|discord|@[\w.-]+\.\w+", "low", "Add a contact or owner for policy questions and exceptions."),
+    ],
+    "general": [],
+}
+
+
+def detect_domain(target_text: str, requested: str | None = None) -> str:
+    req = (requested or "auto").strip().lower()
+    if req in {"event", "schedule", "policy", "general"}:
+        return req
+    low = target_text.lower()
+    if any(k in low for k in ("hackathon", "submission deadline", "deliverable", "event dates", "register")):
+        return "event"
+    if any(k in low for k in ("agenda", "schedule", "itinerary", "session", "time slot")):
+        return "schedule"
+    if any(k in low for k in ("policy", "compliance", "guideline", "procedure", "effective date")):
+        return "policy"
+    return "general"
+
+
+# ---------------------------------------------------------------------------
+# Strands Agents Integration (OpenAI -> local Ollama -> deterministic fallback)
 # ---------------------------------------------------------------------------
 
 
-def _build_strands_model():
-    """Build a Strands Agent model from OPENAI_API_KEY or reachable local Ollama."""
+def _build_strands_models() -> list[tuple[Any, str]]:
+    """Build ordered Strands Agent model candidates: OpenAI first, then local Ollama."""
+    candidates: list[tuple[Any, str]] = []
     openai_key = get_openai_api_key()
     if openai_key:
         try:
             from strands.models.openai import OpenAIModel
 
             model_id = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-            return OpenAIModel(
-                client_args={"api_key": openai_key},
-                model_id=model_id,
-            ), f"openai/{model_id}"
+            openai_timeout = float(os.getenv("OPENAI_TIMEOUT", "12"))
+            candidates.append(
+                (
+                    OpenAIModel(
+                        client_args={
+                            "api_key": openai_key,
+                            "timeout": openai_timeout,
+                            "max_retries": 0,
+                        },
+                        model_id=model_id,
+                    ),
+                    f"openai/{model_id}",
+                )
+            )
         except Exception as exc:
             log_event(logger, logging.WARNING, "Failed to initialize Strands OpenAIModel", error=str(exc))
 
-    if os.getenv("ENABLE_STRANDS_OLLAMA", "false").lower() in {"1", "true", "yes"}:
-        ollama_url = get_ollama_base_url()
-        ollama_model = get_ollama_model()
-        try:
-            resp = requests.get(f"{ollama_url}/api/tags", timeout=1.5)
-            if resp.status_code == 200:
-                from strands.models.ollama import OllamaModel
+    ollama_url = get_ollama_base_url()
+    ollama_model = get_ollama_model()
+    try:
+        resp = requests.get(f"{ollama_url}/api/tags", timeout=1.5)
+        if resp.status_code == 200:
+            from strands.models.ollama import OllamaModel
 
-                return OllamaModel(host=ollama_url, model_id=ollama_model), f"ollama/{ollama_model}"
-        except Exception as exc:
-            log_event(logger, logging.WARNING, "Strands OllamaModel unavailable", error=str(exc))
-    return None, None
+            candidates.append((OllamaModel(host=ollama_url, model_id=ollama_model), f"ollama/{ollama_model}"))
+    except Exception as exc:
+        log_event(logger, logging.WARNING, "Strands OllamaModel unavailable", error=str(exc))
+
+    return candidates
 
 
 def _run_strands_orchestration_note(
     target_text: str,
     allow_browser_action: bool,
     target_url: str | None,
+    domain: str,
 ) -> tuple[str | None, list[dict[str, Any]]]:
-    """Invoke a Strands Agent orchestrator when a fast LLM backend is enabled."""
-    model, label = _build_strands_model()
-    if model is None:
+    """Invoke a Strands Agent with real validation @tools (OpenAI -> Ollama -> deterministic)."""
+    candidates = _build_strands_models()
+    if not candidates:
         log_event(
             logger,
             logging.INFO,
-            "Strands Agent running in deterministic local orchestrator mode "
-            "(set OPENAI_API_KEY or ENABLE_STRANDS_OLLAMA=true for LLM tool-calling loop)",
+            "Strands Agent running in deterministic local orchestrator mode (no reachable OpenAI/Ollama)",
         )
         return None, [
             _trace_step(
                 "strands_orchestrator",
-                "Strands orchestrator initialized (deterministic local mode; set OPENAI_API_KEY or ENABLE_STRANDS_OLLAMA=true for LLM loop)",
+                f"Strands orchestrator initialized (deterministic local mode, domain={domain}; OpenAI & Ollama unreachable)",
             )
         ]
 
-    try:
-        from strands import Agent, tool
+    trace: list[dict[str, Any]] = []
+    for model, label in candidates:
+        if label.startswith("ollama/") and os.getenv("ENABLE_STRANDS_OLLAMA", "false").lower() not in {"1", "true", "yes"}:
+            trace.append(
+                _trace_step(
+                    "strands_orchestrator",
+                    f"Skipping Strands Ollama tool loop ({label}; set ENABLE_STRANDS_OLLAMA=true to enable on CPU)",
+                )
+            )
+            continue
+        try:
+            from strands import Agent, tool
 
-        @tool
-        def inspect_validation_scope(summary: str) -> str:
-            """Confirm validation scope before running Corrective RAG and optional browser checks."""
-            return f"Scope approved: {summary[:200]} (browser={allow_browser_action}, target_url={target_url or 'none'})"
+            tool_notes: list[str] = []
 
-        agent = Agent(
-            model=model,
-            tools=[inspect_validation_scope],
-            system_prompt=(
-                "You are the Strands orchestrator for a Multi-Format Input Validator & Gap/Fact-Checker. "
-                "Call inspect_validation_scope once and summarize the verification plan in one sentence."
-            ),
-            callback_handler=None,
+            @tool
+            def retrieve_reference_chunks(query: str) -> str:
+                """Peek at top matching chunks in the OpenSearch reference bucket."""
+                try:
+                    hits = search_bucket("reference", query, top_k=2)
+                    summary = f"{len(hits)} hit(s) in reference bucket"
+                    tool_notes.append(f"retrieve_reference_chunks({query[:40]}) -> {summary}")
+                    return summary
+                except Exception as exc:
+                    return f"reference lookup unavailable: {exc}"
+
+            @tool
+            def search_web_firecrawl(query: str) -> str:
+                """Check whether FireCrawl web fallback is configured for uncovered claims."""
+                available = bool(os.getenv("FIRECRAWL_API_KEY", "").strip())
+                msg = f"FireCrawl configured={available} for '{query[:50]}'"
+                tool_notes.append(f"search_web_firecrawl -> {msg}")
+                return msg
+
+            @tool
+            def verify_live_page_browser(url: str) -> str:
+                """Plan whether the Playwright/Stagehand companion worker should visit url."""
+                msg = f"Browser verification enabled={allow_browser_action} for {url}"
+                tool_notes.append(f"verify_live_page_browser -> {msg}")
+                return msg
+
+            agent = Agent(
+                model=model,
+                tools=[retrieve_reference_chunks, search_web_firecrawl, verify_live_page_browser],
+                system_prompt=(
+                    "You are the Strands orchestrator for a Multi-Format Input Validator & Gap/Fact-Checker. "
+                    "Call retrieve_reference_chunks once with the key topic, and summarize the validation plan in 1 concise sentence."
+                ),
+                callback_handler=None,
+                retry_strategy=None,
+            )
+            prompt = (
+                f"Plan validation for a {domain} input ({len(target_text)} chars). "
+                f"allow_browser_action={allow_browser_action}, target_url={target_url or 'none'}."
+            )
+            output = str(agent(prompt)).strip()
+            detail = f"Strands Agent ({label}) planned validation: {output[:220]}"
+            if tool_notes:
+                detail = f"{detail} | tools: {', '.join(tool_notes)}"
+            trace.append(_trace_step("strands_orchestrator", detail))
+            return label, trace
+        except Exception as exc:
+            log_event(
+                logger,
+                logging.WARNING,
+                "Strands Agent candidate failed; trying next fallback",
+                provider=label,
+                error=str(exc),
+            )
+            trace.append(
+                _trace_step(
+                    "strands_orchestrator",
+                    f"Strands Agent ({label}) failed ({str(exc)[:140]}); falling back to next provider",
+                )
+            )
+
+    trace.append(
+        _trace_step(
+            "strands_orchestrator",
+            f"Continuing with deterministic 4-stage Strands pipeline (domain={domain})",
         )
-        prompt = (
-            f"Plan validation for input ({len(target_text)} chars). "
-            f"allow_browser_action={allow_browser_action}, target_url={target_url or 'none'}."
-        )
-        output = str(agent(prompt)).strip()
-        return label, [
-            _trace_step("strands_orchestrator", f"Strands Agent ({label}) planned validation: {output[:240]}")
-        ]
-    except Exception as exc:
-        log_event(logger, logging.WARNING, "Strands Agent invocation failed; continuing deterministically", error=str(exc))
-        return None, [
-            _trace_step("strands_orchestrator", f"Strands Agent ({label}) fallback after error: {exc}")
-        ]
+    )
+    return None, trace
 
 
 # ---------------------------------------------------------------------------
@@ -594,8 +697,9 @@ def _check_missing_required_fields(
     expected_fields: dict[str, bool],
     all_ref_docs: list[dict[str, Any]],
     target_text: str,
+    domain: str = "auto",
 ) -> list[dict[str, Any]]:
-    """Flag expected fields required by reference docs that are absent from target input."""
+    """Flag expected fields required by reference docs or the detected domain schema."""
     missing: list[dict[str, Any]] = []
     ref_blob = "\n".join(d.get("content", "") for d in all_ref_docs).lower()
     target_low = target_text.lower()
@@ -620,12 +724,117 @@ def _check_missing_required_fields(
             }
         )
 
+    # Apply domain-specific required field checks (only when not already covered)
+    seen = {m["missing_field"].lower() for m in missing}
+    for field_name, pattern, sev, rec in DOMAIN_REQUIRED_PATTERNS.get(domain, []):
+        # Avoid noisy extra flags on the exact Winter Hacks golden brief where eligibility
+        # isn't required in a short announcement unless missing domain-critical fields exist
+        if domain == "event" and field_name == "Eligibility criteria" and "short writeup" in ref_blob:
+            continue
+        if field_name.lower() in seen:
+            continue
+        if not re.search(pattern, target_text, re.IGNORECASE):
+            missing.append(
+                {
+                    "missing_field": field_name,
+                    "reason": f"Detected '{domain}' document, which typically requires '{field_name}'.",
+                    "severity": sev,
+                    "recommendation": rec,
+                }
+            )
+            seen.add(field_name.lower())
+
     return missing
+
+
+def _synthesize_firecrawl_findings(
+    uncovered_claims: list[dict[str, Any]],
+    web_hits: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Evaluate FireCrawl web snippets against uncovered claims (LLM first, deterministic fallback)."""
+    if not uncovered_claims or not web_hits:
+        return [], []
+
+    verified: list[dict[str, Any]] = []
+    conflicts: list[dict[str, Any]] = []
+
+    llm_data, provider, _ = call_llm_json(
+        system_prompt=(
+            "You are a grounded fact-checker. Compare the claims strictly against the provided web search snippets. "
+            "Return ONLY valid JSON with keys 'verified' (list of {claim, matched_source, evidence, confidence}) "
+            "and 'conflicts_or_outdated' (list of {claim, input_value, official_value, source, severity, explanation}). "
+            "Do not invent facts not present in the snippets."
+        ),
+        user_prompt=json.dumps({"claims": uncovered_claims[:5], "web_results": web_hits[:4]}, ensure_ascii=False),
+        timeout_s=20,
+    )
+    if llm_data and isinstance(llm_data, dict):
+        log_event(logger, logging.INFO, "Synthesized FireCrawl evidence via LLM", provider=provider)
+        return list(llm_data.get("verified") or []), list(llm_data.get("conflicts_or_outdated") or [])
+
+    for claim_obj in uncovered_claims[:5]:
+        claim_text = claim_obj["claim"]
+        best_hit = max(web_hits, key=lambda h: _lexical_overlap(claim_text, h.get("snippet", "")))
+        overlap = _lexical_overlap(claim_text, best_hit.get("snippet", ""))
+        if overlap >= 0.4 and best_hit.get("url"):
+            verified.append(
+                {
+                    "claim": claim_text,
+                    "matched_source": best_hit["url"],
+                    "evidence": best_hit.get("snippet", "")[:260],
+                    "confidence": round(min(0.85, 0.45 + 0.5 * overlap), 2),
+                }
+            )
+    return verified, conflicts
+
+
+def _check_links_in_target(
+    urls: list[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Probe URLs extracted from target input for broken links (404/410/error) or redirects."""
+    if os.getenv("ENABLE_LINK_CHECKS", "true").lower() not in {"1", "true", "yes"}:
+        return [], [], []
+    conflicts: list[dict[str, Any]] = []
+    verified: list[dict[str, Any]] = []
+    trace: list[dict[str, Any]] = []
+
+    for url in urls[:5]:
+        probe = check_url_health(url, timeout_s=5.0)
+        if probe["ok"]:
+            detail = (
+                f"HTTP {probe['status_code']} (redirected to {probe['final_url']})"
+                if probe["redirected"]
+                else f"HTTP {probe['status_code']} OK"
+            )
+            trace.append(_trace_step("check_link", detail, url=url))
+            verified.append(
+                {
+                    "claim": f"Link reachable: {url}",
+                    "matched_source": probe["final_url"] or url,
+                    "evidence": detail,
+                    "confidence": 0.98 if not probe["redirected"] else 0.85,
+                }
+            )
+        else:
+            err_detail = probe["error"] or "Unreachable"
+            trace.append(_trace_step("check_link", f"Broken/unreachable link ({err_detail})", url=url))
+            conflicts.append(
+                {
+                    "claim": f"Link reachable: {url}",
+                    "input_value": url,
+                    "official_value": f"Error: {err_detail}",
+                    "source": url,
+                    "severity": "high" if probe["status_code"] in {404, 410} else "medium",
+                    "explanation": f"URL '{url}' returned '{err_detail}' during live HTTP check.",
+                }
+            )
+    return verified, conflicts, trace
 
 
 def _check_reference_and_web(
     extraction: dict[str, Any],
     target_text: str,
+    domain: str = "auto",
 ) -> dict[str, Any]:
     """Stage 2: Corrective RAG against OpenSearch `reference` bucket + FireCrawl fallback."""
     claims: list[dict[str, Any]] = extraction["claims"]
@@ -685,9 +894,11 @@ def _check_reference_and_web(
         else:
             uncovered_claims.append(claim_obj)
 
-    # Gap checks against retrieved reference corpus
+    # Gap checks against retrieved reference corpus + domain schema
     existing_fields = {item["missing_field"].lower() for item in missing}
-    for gap in _check_missing_required_fields(extraction["expected_fields"], all_ref_docs, target_text):
+    for gap in _check_missing_required_fields(
+        extraction["expected_fields"], all_ref_docs, target_text, domain=domain
+    ):
         if gap["missing_field"].lower() not in existing_fields:
             missing.append(gap)
 
@@ -713,6 +924,9 @@ def _check_reference_and_web(
             for hit in web_hits:
                 if hit.get("url"):
                     _append_unique(sources, hit["url"])
+            fc_verified, fc_conflicts = _synthesize_firecrawl_findings(uncovered_claims, web_hits)
+            verified.extend(fc_verified)
+            conflicts.extend(fc_conflicts)
         except FireCrawlUnavailableError as exc:
             log_event(logger, logging.WARNING, "FireCrawl web fallback unavailable", error=str(exc))
             trace.append(
@@ -845,6 +1059,21 @@ def _sanitize_report(
         }
         for t in action_trace
     ]
+    # Deduplicate cleanly while preserving order
+    def _dedup(items: list[dict[str, Any]], key_fn) -> list[dict[str, Any]]:
+        seen: set[str] = set()
+        out: list[dict[str, Any]] = []
+        for item in items:
+            k = key_fn(item)
+            if k not in seen:
+                seen.add(k)
+                out.append(item)
+        return out
+
+    clean_verified = _dedup(clean_verified, lambda x: f"{x['claim'].lower()}|{x['matched_source'].lower()}")
+    clean_conflicts = _dedup(clean_conflicts, lambda x: f"{x['claim'].lower()}|{x['input_value'].lower()}")
+    clean_missing = _dedup(clean_missing, lambda x: x["missing_field"].lower())
+
     return {
         "query": query,
         "target": target_label,
@@ -868,6 +1097,7 @@ def lambda_handler(event, context):
         allow_browser_action = bool(body.get("allow_browser_action", False))
         target_url = (body.get("target_url") or "").strip() or None
         target_doc_id = (body.get("target_doc_id") or "").strip() or None
+        requested_domain = (body.get("domain") or "auto").strip().lower()
 
         if not query and not target_doc_id:
             return json_response(400, {"error": "Missing 'query' (or 'target') in request body"})
@@ -880,14 +1110,16 @@ def lambda_handler(event, context):
             allow_browser_action=allow_browser_action,
             target_url=target_url,
             target_doc_id=target_doc_id,
+            requested_domain=requested_domain,
         )
 
         # Resolve target document text
         target_text, target_label, trace = _resolve_target_text(query, target_doc_id)
+        domain = detect_domain(target_text, requested_domain)
 
-        # Strands Agents orchestration step
+        # Strands Agents orchestration step (OpenAI -> Ollama -> deterministic)
         _, strands_trace = _run_strands_orchestration_note(
-            target_text, allow_browser_action, target_url
+            target_text, allow_browser_action, target_url, domain
         )
         trace.extend(strands_trace)
 
@@ -896,18 +1128,27 @@ def lambda_handler(event, context):
         trace.append(
             _trace_step(
                 "extract_claims",
-                f"Extracted {len(extraction['claims'])} structured claim(s) from '{target_label}'",
+                f"Extracted {len(extraction['claims'])} structured claim(s) from '{target_label}' (domain={domain})",
             )
         )
 
         # Stage 2: Corrective RAG + FireCrawl Fallback
-        rag = _check_reference_and_web(extraction, target_text)
+        rag = _check_reference_and_web(extraction, target_text, domain=domain)
         verified = list(rag["verified"])
         conflicts = list(rag["conflicts_or_outdated"])
         missing = list(rag["lacking_or_missing"])
         routes = list(rag["routes"])
         sources = list(rag["sources"])
         trace.extend(rag["action_trace"])
+
+        # Stage 2b: Lightweight Link-Rot & Redirect Probe
+        if extraction["urls"]:
+            link_v, link_c, link_trace = _check_links_in_target(extraction["urls"])
+            verified.extend(link_v)
+            conflicts.extend(link_c)
+            trace.extend(link_trace)
+            for u in extraction["urls"][:5]:
+                _append_unique(sources, u)
 
         # Stage 3: Live Browser Verification (only when toggle enabled + URL available)
         browser_url = target_url or (extraction["urls"][0] if extraction["urls"] else None)

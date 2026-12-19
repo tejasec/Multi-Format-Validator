@@ -5,11 +5,12 @@ import { IngestionPanel } from './components/IngestionPanel';
 import { ValidationControls } from './components/ValidationControls';
 import { ValidationReportPanel } from './components/ValidationReportPanel';
 import { GOLDEN_REFERENCE_FIXTURE, GOLDEN_TARGET_FIXTURE } from './data/fixtures';
-import { fetchHealth, ingestDocument, runValidation } from './lib/api';
+import { fetchDocuments, fetchHealth, ingestDocument, runValidation } from './lib/api';
 import type {
   HealthResponse,
   IngestedItem,
   IngestRequest,
+  ValidationDomain,
   ValidationReport,
 } from './types/api';
 
@@ -27,12 +28,52 @@ export function App() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const [query, setQuery] = useState('');
+  const [domain, setDomain] = useState<ValidationDomain>('auto');
+  const [selectedTargetName, setSelectedTargetName] = useState<string | null>(null);
   const [allowBrowserAction, setAllowBrowserAction] = useState(false);
   const [targetUrl, setTargetUrl] = useState('');
   const [isRunning, setIsRunning] = useState(false);
   const [loadingStage, setLoadingStage] = useState('');
   const [runError, setRunError] = useState<string | null>(null);
   const [report, setReport] = useState<ValidationReport | null>(null);
+
+  const hydrateDocuments = useCallback(async () => {
+    try {
+      const docs = await fetchDocuments();
+      const refList: IngestedItem[] = (docs.reference || []).map((d) => ({
+        id: `reference-${d.filename}`,
+        bucket: 'reference',
+        sourceType: d.source_type,
+        displayName: d.filename,
+        chunks: d.chunk_count,
+        index: d.index,
+        timestamp: d.indexed_at,
+      }));
+      const tgtList: IngestedItem[] = (docs.target || []).map((d) => ({
+        id: `target-${d.filename}`,
+        bucket: 'target',
+        sourceType: d.source_type,
+        displayName: d.filename,
+        chunks: d.chunk_count,
+        index: d.index,
+        timestamp: d.indexed_at,
+      }));
+      const combined = [...refList, ...tgtList];
+      if (combined.length > 0) {
+        setIngestedItems(combined);
+        if (tgtList.length > 0) {
+          setSelectedTargetName((prev) => prev || tgtList[0].displayName);
+          setQuery((prev) =>
+            prev.trim()
+              ? prev
+              : `Validate ${tgtList[0].displayName} against the Reference Knowledge Base`
+          );
+        }
+      }
+    } catch {
+      // Non-fatal: sidebar simply starts empty if /api/documents is unavailable
+    }
+  }, []);
 
   const checkHealth = useCallback(async () => {
     setHealthStatus('checking');
@@ -41,12 +82,15 @@ export function App() {
       const data = await fetchHealth();
       setHealth(data);
       setHealthStatus('connected');
+      if (data.opensearch?.reachable) {
+        void hydrateDocuments();
+      }
     } catch (err) {
       setHealth(null);
       setHealthStatus('error');
       setHealthError(err instanceof Error ? err.message : 'Unable to reach /api/health');
     }
-  }, []);
+  }, [hydrateDocuments]);
 
   useEffect(() => {
     void checkHealth();
@@ -77,8 +121,11 @@ export function App() {
         item,
         ...prev.filter((p) => !(p.bucket === item.bucket && p.displayName === item.displayName)),
       ]);
-      if (item.bucket === 'target' && !query.trim()) {
-        setQuery(`Validate ${item.displayName} against the Reference Knowledge Base`);
+      if (item.bucket === 'target') {
+        setSelectedTargetName(item.displayName);
+        if (!query.trim()) {
+          setQuery(`Validate ${item.displayName} against the Reference Knowledge Base`);
+        }
       }
       showNotice(`Indexed "${item.displayName}" (${item.chunks} chunks) into ${item.bucket}`);
     } catch (err) {
@@ -158,6 +205,11 @@ export function App() {
         query: effectiveQuery,
         allow_browser_action: allowBrowserAction,
         target_url: allowBrowserAction && targetUrl.trim() ? targetUrl.trim() : undefined,
+        target_doc_id:
+          selectedTargetName && !effectiveQuery.includes(selectedTargetName)
+            ? undefined
+            : selectedTargetName || undefined,
+        domain,
       });
       setReport(result);
     } catch (err) {
@@ -208,23 +260,34 @@ export function App() {
           <div className="space-y-4 lg:col-span-5 xl:col-span-4">
             <IngestionPanel
               ingestedItems={ingestedItems}
+              selectedTargetName={selectedTargetName}
+              onSelectTarget={(filename) => {
+                setSelectedTargetName(filename);
+                setQuery(`Validate ${filename} against the Reference Knowledge Base`);
+              }}
               onIngest={handleIngest}
-              onClearItems={() => setIngestedItems([])}
+              onClearItems={() => {
+                setIngestedItems([]);
+                setSelectedTargetName(null);
+              }}
               isIngesting={isIngesting || loadingFixtures}
               ingestError={ingestError}
             />
             <ValidationControls
               query={query}
               onQueryChange={setQuery}
+              domain={domain}
+              onDomainChange={setDomain}
               allowBrowserAction={allowBrowserAction}
               onAllowBrowserActionChange={setAllowBrowserAction}
+              workerReachable={health?.stagehand_worker?.reachable}
               targetUrl={targetUrl}
               onTargetUrlChange={setTargetUrl}
               onRunValidation={() => void handleRunValidation()}
               isRunning={isRunning}
               loadingStage={loadingStage}
               runError={runError}
-              latestTargetName={latestTarget?.displayName || null}
+              latestTargetName={selectedTargetName || latestTarget?.displayName || null}
             />
           </div>
 

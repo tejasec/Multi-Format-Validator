@@ -3,53 +3,73 @@
 A **Multi-Format Input Validator & Gap/Fact-Checker** built for **Winter Hacks (Dec 17–20, 2026)** on a local-first AWS open-source stack.
 
 ## Problem & Solution
-Event organizers, students, and teams upload trusted reference docs (`reference` bucket) and a draft announcement, schedule, or document to check (`target` bucket). WebAuto:
-1. **Multi-format ingestion (`POST /ingest`)**: Parses `pdf`, `docx`, `text`, `markdown`, `csv`, `json`, and `url` (via FireCrawl), embeds chunks with **FastEmbed** (`BAAI/bge-large-en-v1.5`), and indexes them into two separate **OpenSearch** indices (`validator-reference` and `validator-target`).
-2. **4-stage validation (`POST /run`)**: Orchestrated by **Strands Agents** — extracts structured claims/fields, cross-checks against the `reference` OpenSearch bucket with relevance filtering, falls back to **FireCrawl** web search for uncovered claims, and optionally dispatches a **CrewAI + Stagehand + Playwright** companion worker (`worker/stagehand_worker.py`) using Arch Linux native Chromium (`/usr/bin/chromium`) for dynamic URLs.
-3. **Structured JSON report**: Returns `verified`, `conflicts_or_outdated` (with `severity` and `explanation`), `lacking_or_missing` (with `severity` and `recommendation`), `route_taken`, `sources`, and timestamped `action_trace`.
+Event organizers, students, and teams publish announcements, schedules, and policies that often contain **stale dates, conflicting rules, or missing details** (like omitting a submission timezone). WebAuto lets you ingest trusted reference docs (`reference` bucket) and any draft input (`target` bucket), then audits every claim into color-coded **Verified / Conflicts / Missing** cards with citations, a **Route Taken** badge, and a timestamped **Action Trace**.
 
-## Stack & Project Structure
-- **AWS SAM CLI (`template.yaml` + `sam local start-api`)**: `GET /health`, `POST /ingest`, `POST /run`.
-- **Strands Agents**: Top-level validation orchestrator (`src/run.py`).
-- **OpenSearch (`docker-compose.yml`)**: Local two-bucket vector/text store (`validator-reference`, `validator-target`).
-- **FastEmbed**: Local chunk/query embeddings (`FASTEMBED_MODEL`, default `BAAI/bge-large-en-v1.5`; use `BAAI/bge-small-en-v1.5` on low-RAM machines).
-- **Companion Browser Worker (`worker/`)**: `worker/stagehand_worker.py`, `worker/flow.py`, `worker/stagehand_tool.py` on port `8001` (`crewai`, `stagehand`, `playwright` using `/usr/bin/chromium`).
-- **Golden Fixtures (`fixtures/`)**: `reference_winter_hacks.md` and `target_draft.md` (matching `Validation_Spec.md`).
+## Architecture
 
-## Quick Start (Local)
-1. Start local OpenSearch:
-   ```bash
-   sudo systemctl start docker   # if Docker daemon is stopped
-   docker compose up -d
-   ```
-2. Copy `.env.example` to `.env` and add optional API keys (`FIRECRAWL_API_KEY`, `OPENAI_API_KEY`).
-3. Start Ollama (if using local LLM models) and the companion browser worker:
-   ```bash
-   ollama serve &
-   worker/.venv/bin/python worker/stagehand_worker.py --port 8001 &
-   ```
-4. Build and start the SAM Local API:
-   ```bash
-   sam build --use-container
-   sam local start-api --port 3000 \
-     --add-host host.docker.internal:host-gateway \
-     --warm-containers LAZY \
-     --parameter-overrides FirecrawlApiKey="$FIRECRAWL_API_KEY" OpenAiApiKey="$OPENAI_API_KEY"
-   ```
-   *(On Linux Docker Engine, `--add-host host.docker.internal:host-gateway` lets the Lambda container reach OpenSearch on port `9200`. If host firewall blocks bridge traffic to Ollama `:11434` or the worker `:8001`, allow the Docker bridge interface or run Ollama with `OLLAMA_HOST=0.0.0.0:11434`.)*
-5. Start the Vite + React + Tailwind frontend:
-   ```bash
-   cd frontend && npm install && npm run dev
-   ```
-   Open `http://localhost:5173` (Vite proxies `/api/*` → `http://localhost:3000/*`).
-6. Run tests:
-   ```bash
-   .venv/bin/pytest tests/test_phase1_ingest.py -v -s
-   .venv/bin/pytest tests/test_phase2_pipeline.py -v -s
-   FASTEMBED_MODEL=BAAI/bge-small-en-v1.5 .venv/bin/pytest tests/test_e2e_golden.py -v -s
-   ```
+```mermaid
+flowchart LR
+    UI["Vite + React + Tailwind (:5173)"] -->|/api/* proxy| SAM["AWS SAM Local (:3000)"]
+    SAM --> Health["GET /health"]
+    SAM --> Docs["GET /documents"]
+    SAM --> Ingest["POST /ingest"]
+    SAM --> Run["POST /run"]
+    Ingest --> FE["FastEmbed (BAAI/bge-large-en-v1.5)"]
+    FE --> OS["OpenSearch 2.19.9 (:9200)<br/>validator-reference & validator-target"]
+    Run --> SA["Strands Agents Orchestrator<br/>(OpenAI -> Ollama -> Deterministic)"]
+    SA --> OS
+    SA --> FC["FireCrawl Web Fallback"]
+    SA --> LC["HTTP Link-Rot Probe"]
+    SA --> BW["Companion Worker (:8001)<br/>CrewAI + Stagehand + /usr/bin/chromium"]
+```
 
-## Attributions & Credits
-- Inspired by and adapted from patterns in [AI Engineering Hub](https://github.com/patchy631/ai-engineering-hub) (`firecrawl-agent` and `web-browsing-agent`).
-- Built with assistance from Antigravity AI coding assistant.
-- Licensed under the [MIT License](LICENSE).
+## Key Features & Stack
+- **AWS SAM CLI (`template.yaml` + `sam local start-api`)**: Local Python 3.12 Lambda backend across `GET /health`, `GET /documents`, `POST /ingest`, and `POST /run`.
+- **OpenSearch (`docker-compose.yml`)**: Local vector store (`2.19.9`) with native k-NN search across two isolated indices (`validator-reference` and `validator-target`).
+- **Strands Agents**: Top-level validation orchestrator with real `@tool` definitions (`retrieve_reference_chunks`, `search_web_firecrawl`, `verify_live_page_browser`) and automatic **OpenAI → local Ollama (`qwen3:4b`) → deterministic** fallback.
+- **Multi-Format Ingestion (`POST /ingest`)**: Supports `pdf`, `docx` (paragraphs + tables), `text`, `markdown` (heading anchors), `csv`, `json`, and `url` (FireCrawl scrape to Markdown), embedded with **FastEmbed** (`BAAI/bge-large-en-v1.5`).
+- **Domain-Aware Gap Checks & Link-Rot Probe (`POST /run`)**: Auto-detects `event`, `schedule`, `policy`, or `general` inputs, checks domain-specific required fields, synthesizes **FireCrawl** fallback evidence, and probes embedded URLs for broken links/redirects.
+- **Companion Browser Worker (`worker/`)**: Isolated Python 3.12 service on port `8001` running **CrewAI + Stagehand + Playwright** using native Arch Linux Chromium (`/usr/bin/chromium`).
+- **Vite + React + TypeScript + Tailwind UI (`frontend/`)**: 2-column dashboard with live backend health badge, 1-click **Load Golden Fixtures**, OpenSearch-hydrated doc lists, target selector, validation focus dropdown, **Copy Markdown** / **Download JSON** exports, and collapsible **Action Trace**.
+
+See [ROADMAP_EXTRAS.md](ROADMAP_EXTRAS.md) for deferred post-hackathon upgrades (LocalStack S3/DynamoDB, MCP server wrapper, LiteLLM UI switcher, drift alerts, etc.).
+
+## Quick Start (Single Command)
+1. Ensure Docker is running (`sudo systemctl start docker` on Arch/Linux if stopped).
+2. Copy `.env.example` to `.env` and add optional `OPENAI_API_KEY` / `FIRECRAWL_API_KEY` (if missing or failing, WebAuto automatically falls back to local Ollama + deterministic checks).
+3. Launch the full stack:
+   ```bash
+   ./scripts/start_dev.sh
+   ```
+   Open `http://127.0.0.1:5173`. To stop services later: `./scripts/stop_dev.sh` (or `./scripts/stop_dev.sh --all` to stop OpenSearch too).
+
+### Running Tests
+```bash
+.venv/bin/pytest tests/ -v -s
+cd frontend && npm run build
+```
+
+## Third-Party Credits & Licences
+| Project / Library | Role | Licence |
+| --- | --- | --- |
+| [AI Engineering Hub (`patchy631`)](https://github.com/patchy631/ai-engineering-hub) | Reference architecture patterns (`firecrawl-agent`, `web-browsing-agent`) | MIT |
+| `strands-agents` | Validation agent orchestration & tool definitions | Apache-2.0 |
+| `opensearch` / `opensearch-py` | Two-bucket local k-NN vector store & client | Apache-2.0 |
+| `fastembed` | Local ONNX embeddings (`BAAI/bge-large-en-v1.5`) | Apache-2.0 |
+| `firecrawl-py` | URL scraping & live web search fallback SDK | MIT |
+| `pypdf` | PDF text extraction | BSD-3-Clause |
+| `python-docx` | DOCX paragraph & table extraction | MIT |
+| `crewai` | Three-agent browser verification pipeline | MIT |
+| `stagehand` | Live DOM extraction/action integration | MIT |
+| `playwright` | Headless Chromium automation | Apache-2.0 |
+| `nest-asyncio` | Nested event loop helper for worker | BSD |
+| `ollama` / `openai` | Local & cloud LLM client SDKs | MIT / Apache-2.0 |
+| `react`, `vite`, `tailwindcss` | Frontend UI framework & bundler | MIT |
+| `lucide-react` | Dashboard icon set | ISC |
+
+## AI Coding Tools Used
+- **Antigravity** (Google DeepMind) — initial SAM scaffold, multi-format backend, OpenSearch integration, Chromium worker, Vite/React/Tailwind UI, tests, and documentation.
+- **OpenCode** (DeepSeek V4.1 Flash) — planning notes, pivot specs, and template drafting.
+
+## Licence
+Licensed under the [MIT License](LICENSE).

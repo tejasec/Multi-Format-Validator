@@ -18,6 +18,8 @@ type InputMode = 'file' | 'text' | 'url';
 
 interface IngestionPanelProps {
   ingestedItems: IngestedItem[];
+  selectedTargetName: string | null;
+  onSelectTarget: (filename: string) => void;
   onIngest: (payload: IngestRequest, displayName: string) => Promise<void>;
   onClearItems: () => void;
   isIngesting: boolean;
@@ -60,6 +62,8 @@ function formatIcon(sourceType: SourceType) {
 
 export function IngestionPanel({
   ingestedItems,
+  selectedTargetName,
+  onSelectTarget,
   onIngest,
   onClearItems,
   isIngesting,
@@ -469,31 +473,44 @@ export function IngestionPanel({
               </p>
             ) : (
               <ul className="space-y-1.5">
-                {targetItems.map((item) => (
-                  <li
-                    key={item.id}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-indigo-100 bg-indigo-50/40 px-2.5 py-1.5"
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      {formatIcon(item.sourceType)}
-                      <span className="truncate text-xs font-medium text-slate-800" title={item.displayName}>
-                        {item.displayName}
-                      </span>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <span
-                        className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase ${formatBadgeColor(
-                          item.sourceType
-                        )}`}
+                {targetItems.map((item) => {
+                  const isSelected = selectedTargetName === item.displayName;
+                  return (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        onClick={() => onSelectTarget(item.displayName)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition ${
+                          isSelected
+                            ? 'border-indigo-400 bg-indigo-50 ring-1 ring-indigo-300'
+                            : 'border-indigo-100 bg-indigo-50/40 hover:border-indigo-300'
+                        }`}
                       >
-                        {item.sourceType}
-                      </span>
-                      <span className="tabular-nums text-[11px] text-slate-500">
-                        {item.chunks} {item.chunks === 1 ? 'chunk' : 'chunks'}
-                      </span>
-                    </div>
-                  </li>
-                ))}
+                        <div className="flex min-w-0 items-center gap-2">
+                          {formatIcon(item.sourceType)}
+                          <span
+                            className="truncate text-xs font-medium text-slate-800"
+                            title={item.displayName}
+                          >
+                            {item.displayName}
+                          </span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span
+                            className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase ${formatBadgeColor(
+                              item.sourceType
+                            )}`}
+                          >
+                            {item.sourceType}
+                          </span>
+                          <span className="tabular-nums text-[11px] text-slate-500">
+                            {item.chunks} {item.chunks === 1 ? 'chunk' : 'chunks'}
+                          </span>
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

@@ -1,10 +1,14 @@
 import { AlertCircle, Globe, Loader2, Play } from 'lucide-react';
+import type { ValidationDomain } from '../types/api';
 
 interface ValidationControlsProps {
   query: string;
   onQueryChange: (value: string) => void;
+  domain: ValidationDomain;
+  onDomainChange: (value: ValidationDomain) => void;
   allowBrowserAction: boolean;
   onAllowBrowserActionChange: (value: boolean) => void;
+  workerReachable: boolean | undefined;
   targetUrl: string;
   onTargetUrlChange: (value: string) => void;
   onRunValidation: () => void;
@@ -17,8 +21,11 @@ interface ValidationControlsProps {
 export function ValidationControls({
   query,
   onQueryChange,
+  domain,
+  onDomainChange,
   allowBrowserAction,
   onAllowBrowserActionChange,
+  workerReachable,
   targetUrl,
   onTargetUrlChange,
   onRunValidation,
@@ -64,6 +71,27 @@ export function ValidationControls({
             placeholder="Validate target_draft.md against the Reference Knowledge Base"
             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
           />
+        </div>
+
+        <div>
+          <label
+            htmlFor="validation-domain"
+            className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500"
+          >
+            Validation Focus
+          </label>
+          <select
+            id="validation-domain"
+            value={domain}
+            onChange={(e) => onDomainChange(e.target.value as ValidationDomain)}
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
+          >
+            <option value="auto">Auto-detect document type</option>
+            <option value="event">Event Brief / Announcement</option>
+            <option value="schedule">Schedule / Agenda</option>
+            <option value="policy">Policy / Compliance Doc</option>
+            <option value="general">General Fact-Check</option>
+          </select>
         </div>
 
         {/* Allow Live Browser Action Toggle */}
@@ -116,6 +144,12 @@ export function ValidationControls({
                 placeholder="https://example.com/register"
                 className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-1 focus:ring-teal-600"
               />
+              {workerReachable === false && (
+                <p className="mt-1.5 text-[11px] text-amber-800">
+                  Browser worker (<code className="font-mono">:8001</code>) looks unreachable from
+                  SAM Local — start it via <code className="font-mono">./scripts/start_dev.sh</code>.
+                </p>
+              )}
             </div>
           )}
         </div>

@@ -11,6 +11,23 @@ export type SourceType =
 
 export type Severity = 'high' | 'medium' | 'low';
 
+export type ValidationDomain = 'auto' | 'event' | 'schedule' | 'policy' | 'general';
+
+export interface DocumentSummary {
+  bucket: Bucket;
+  filename: string;
+  source_type: SourceType;
+  source_url?: string;
+  chunk_count: number;
+  index: string;
+  indexed_at: string;
+}
+
+export interface DocumentsResponse {
+  reference?: DocumentSummary[];
+  target?: DocumentSummary[];
+}
+
 export interface ServiceProbe {
   reachable: boolean;
   url: string;
@@ -73,6 +90,7 @@ export interface RunRequest {
   allow_browser_action: boolean;
   target_url?: string;
   target_doc_id?: string;
+  domain?: ValidationDomain;
 }
 
 export interface VerifiedItem {

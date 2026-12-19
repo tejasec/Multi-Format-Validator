@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PID_FILE="/tmp/webauto-pids"
+CACHE_DIR="/tmp/fastembed_cache"
+
+cd "$ROOT_DIR"
+
+echo "[WebAuto] Loading .env (values never printed)..."
+if [[ -f "$ROOT_DIR/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$ROOT_DIR/.env"
+  set +a
+fi
+
+echo "[WebAuto] Ensuring Docker & OpenSearch (:9200)..."
+if ! docker info >/dev/null 2>&1; then
+  echo "ERROR: Docker daemon is not running. Start it with: sudo systemctl start docker" >&2
+  exit 1
+fi
+docker compose up -d
+for i in $(seq 1 30); do
+  if curl -sf http://127.0.0.1:9200/_cluster/health >/dev/null 2>&1; then
+    echo "  OpenSearch ready."
+    break
+  fi
+  sleep 2
+done
+
+: > "$PID_FILE"
+
+if ! curl -sf http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
+  if command -v ollama >/dev/null 2>&1; then
+    echo "[WebAuto] Starting Ollama (:11434)..."
+    if [[ "${SAM_EXPOSE_OLLAMA:-0}" == "1" ]]; then
+      OLLAMA_HOST=0.0.0.0:11434 nohup ollama serve >/tmp/webauto-ollama.log 2>&1 &
+    else
+      nohup ollama serve >/tmp/webauto-ollama.log 2>&1 &
+    fi
+    echo "ollama:$!" >> "$PID_FILE"
+    sleep 2
+  fi
+else
+  echo "[WebAuto] Ollama already running on :11434."
+fi
+
+if ! curl -sf http://127.0.0.1:8001/health >/dev/null 2>&1; then
+  echo "[WebAuto] Starting Stagehand/Playwright worker (:8001)..."
+  nohup "$ROOT_DIR/worker/.venv/bin/python" "$ROOT_DIR/worker/stagehand_worker.py" --port 8001 \
+    >/tmp/webauto-worker.log 2>&1 &
+  echo "worker:$!" >> "$PID_FILE"
+  for i in $(seq 1 15); do
+    if curl -sf http://127.0.0.1:8001/health >/dev/null 2>&1; then
+      echo "  Browser worker ready."
+      break
+    fi
+    sleep 1
+  done
+else
+  echo "[WebAuto] Browser worker already running on :8001."
+fi
+
+if ! [[ -d "$ROOT_DIR/.aws-sam/build" ]]; then
+  echo "[WebAuto] Running initial sam build --use-container..."
+  sam build --use-container
+fi
+
+if ! curl -sf http://127.0.0.1:3000/health >/dev/null 2>&1; then
+  echo "[WebAuto] Starting AWS SAM Local API (:3000)..."
+  nohup sam local start-api \
+    --port 3000 \
+    --add-host host.docker.internal:host-gateway \
+    --warm-containers LAZY \
+    --parameter-overrides \
+      "FirecrawlApiKey=${FIRECRAWL_API_KEY:-}" \
+      "OpenAiApiKey=${OPENAI_API_KEY:-}" \
+    >/tmp/webauto-sam.log 2>&1 &
+  echo "sam:$!" >> "$PID_FILE"
+  for i in $(seq 1 20); do
+    if curl -sf http://127.0.0.1:3000/health >/dev/null 2>&1; then
+      echo "  SAM Local API ready."
+      break
+    fi
+    sleep 1
+  done
+else
+  echo "[WebAuto] SAM Local API already listening on :3000."
+fi
+
+# Helper: copy host FastEmbed cache into warm Lambda containers to avoid 1.2GB re-download
+warm_cache_copy() {
+  if [[ ! -d "$CACHE_DIR" ]]; then
+    return 0
+  fi
+  for cid in $(docker ps --filter "ancestor=public.ecr.aws/lambda/python:3.12-rapid-x86_64" -q); do
+    if ! docker exec "$cid" test -d /tmp/fastembed_cache/models--Qdrant--bge-large-en-v1.5-onnx/snapshots >/dev/null 2>&1; then
+      docker exec "$cid" rm -rf /tmp/fastembed_cache >/dev/null 2>&1 || true
+      docker cp "$CACHE_DIR" "$cid:/tmp/fastembed_cache" >/dev/null 2>&1 || true
+    fi
+  done
+}
+
+if [[ "${WARM_CACHE:-1}" == "1" && -d "$CACHE_DIR" ]]; then
+  echo "[WebAuto] Pre-warming FastEmbed cache in Lambda containers (if any)..."
+  warm_cache_copy
+fi
+
+if ! curl -sf http://127.0.0.1:5173/ >/dev/null 2>&1; then
+  echo "[WebAuto] Starting Vite dev server (:5173)..."
+  (
+    cd "$ROOT_DIR/frontend"
+    nohup npm run dev -- --host 127.0.0.1 --port 5173 >/tmp/webauto-frontend.log 2>&1 &
+    echo "frontend:$!" >> "$PID_FILE"
+  )
+  for i in $(seq 1 15); do
+    if curl -sf http://127.0.0.1:5173/ >/dev/null 2>&1; then
+      echo "  Frontend ready."
+      break
+    fi
+    sleep 1
+  done
+else
+  echo "[WebAuto] Frontend already running on :5173."
+fi
+
+echo ""
+echo "WebAuto stack is ready:"
+echo "  UI:        http://127.0.0.1:5173"
+echo "  SAM API:   http://127.0.0.1:3000"
+echo "  Worker:    http://127.0.0.1:8001/health"
+echo "  OpenSearch:http://127.0.0.1:9200/_cat/indices?v"
+echo "  Logs:      /tmp/webauto-{sam,worker,ollama,frontend}.log"
+echo "  Stop:      ./scripts/stop_dev.sh"

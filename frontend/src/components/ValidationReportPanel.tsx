@@ -2,10 +2,13 @@ import { useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
+  Copy,
+  Download,
   ExternalLink,
   FileText,
   Globe,
@@ -91,6 +94,60 @@ export function ValidationReportPanel({
   loadingStage,
 }: ValidationReportPanelProps) {
   const [traceOpen, setTraceOpen] = useState(false);
+  const [copiedMd, setCopiedMd] = useState(false);
+
+  const buildMarkdown = (r: ValidationReport): string => {
+    const lines: string[] = [
+      `# Validation Report — ${r.target || 'Input'}`,
+      `- **Route Taken:** ${r.route_taken}`,
+      `- **Summary:** ${r.verified.length} verified · ${r.conflicts_or_outdated.length} conflicts · ${r.lacking_or_missing.length} missing`,
+      '',
+    ];
+    if (r.conflicts_or_outdated.length) {
+      lines.push('## Conflicts / Outdated');
+      for (const c of r.conflicts_or_outdated) {
+        lines.push(`- **[${c.severity.toUpperCase()}]** ${c.claim} — Input: \`${c.input_value}\` vs Official: \`${c.official_value}\` (${c.source})`);
+      }
+      lines.push('');
+    }
+    if (r.lacking_or_missing.length) {
+      lines.push('## Lacking / Missing');
+      for (const m of r.lacking_or_missing) {
+        lines.push(`- **[${m.severity.toUpperCase()}]** ${m.missing_field} — ${m.reason}`);
+      }
+      lines.push('');
+    }
+    if (r.verified.length) {
+      lines.push('## Verified');
+      for (const v of r.verified) {
+        lines.push(`- ${v.claim} (${Math.round(v.confidence * 100)}% conf, source: ${v.matched_source})`);
+      }
+      lines.push('');
+    }
+    return lines.join('\n');
+  };
+
+  const handleCopyMarkdown = async () => {
+    if (!report) return;
+    try {
+      await navigator.clipboard.writeText(buildMarkdown(report));
+      setCopiedMd(true);
+      window.setTimeout(() => setCopiedMd(false), 2000);
+    } catch {
+      // Clipboard API may be blocked in non-HTTPS contexts
+    }
+  };
+
+  const handleDownloadJson = () => {
+    if (!report) return;
+    const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `validation-report-${(report.target || 'draft').replace(/[^a-z0-9._-]+/gi, '-')}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   if (isRunning) {
     const steps = [
@@ -232,6 +289,29 @@ export function ValidationReportPanel({
               {missing.length} Missing
             </span>
           </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-2.5">
+          <button
+            type="button"
+            onClick={() => void handleCopyMarkdown()}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-50"
+          >
+            {copiedMd ? (
+              <Check className="h-3.5 w-3.5 text-emerald-600" />
+            ) : (
+              <Copy className="h-3.5 w-3.5 text-slate-500" />
+            )}
+            <span>{copiedMd ? 'Copied Markdown' : 'Copy Markdown'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadJson}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-50"
+          >
+            <Download className="h-3.5 w-3.5 text-slate-500" />
+            <span>Download JSON</span>
+          </button>
         </div>
       </div>
 

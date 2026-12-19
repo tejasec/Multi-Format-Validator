@@ -547,3 +547,187 @@ def firecrawl_search(query: str, limit: int = 3, timeout_s: int = 25) -> list[di
         raise
     except Exception as exc:
         raise FireCrawlUnavailableError(f"FireCrawl search failed for '{query}': {exc}") from exc
+
+
+# ---------------------------------------------------------------------------
+# Bucket Summary Listing (GET /documents)
+# ---------------------------------------------------------------------------
+
+
+def list_bucket_summaries(bucket: str, limit: int = 500) -> list[dict[str, Any]]:
+    """Return grouped document summaries from a single OpenSearch bucket."""
+    index_name = get_index_name(bucket)
+    docs = fetch_bucket_documents(bucket, limit=limit)
+    grouped: dict[str, dict[str, Any]] = {}
+    for d in docs:
+        name = d.get("filename") or d.get("source_url") or d.get("id") or "document"
+        entry = grouped.get(name)
+        indexed_at = d.get("indexed_at") or ""
+        if entry is None:
+            grouped[name] = {
+                "bucket": bucket,
+                "filename": name,
+                "source_type": d.get("source_type") or "text",
+                "source_url": d.get("source_url") or "",
+                "chunk_count": 1,
+                "index": index_name,
+                "indexed_at": indexed_at,
+            }
+        else:
+            entry["chunk_count"] += 1
+            if indexed_at > (entry["indexed_at"] or ""):
+                entry["indexed_at"] = indexed_at
+    summaries = list(grouped.values())
+    summaries.sort(key=lambda item: item.get("indexed_at") or "", reverse=True)
+    return summaries
+
+
+# ---------------------------------------------------------------------------
+# Lightweight Link-Rot & Redirect Probe
+# ---------------------------------------------------------------------------
+
+
+def check_url_health(url: str, timeout_s: float = 5.0) -> dict[str, Any]:
+    """Probe an HTTP(S) URL for broken status codes, redirects, or network failures."""
+    import requests
+
+    headers = {"User-Agent": "WebAuto-Validator/1.0 (+WinterHacks2026)"}
+    try:
+        resp = requests.head(url, allow_redirects=True, timeout=timeout_s, headers=headers)
+        if resp.status_code in {405, 403, 400}:
+            resp = requests.get(
+                url, allow_redirects=True, timeout=timeout_s, headers=headers, stream=True
+            )
+            resp.close()
+        final_url = resp.url or url
+        redirected = final_url.rstrip("/") != url.rstrip("/")
+        ok = resp.status_code < 400
+        return {
+            "url": url,
+            "ok": ok,
+            "status_code": resp.status_code,
+            "final_url": final_url,
+            "redirected": redirected,
+            "error": None if ok else f"HTTP {resp.status_code}",
+        }
+    except Exception as exc:
+        log_event(_LOG, logging.WARNING, "URL health probe failed", url=url, error=str(exc))
+        return {
+            "url": url,
+            "ok": False,
+            "status_code": None,
+            "final_url": None,
+            "redirected": False,
+            "error": str(exc),
+        }
+
+
+# ---------------------------------------------------------------------------
+# 3-Tier JSON LLM Helper (OpenAI -> local Ollama -> deterministic None)
+# ---------------------------------------------------------------------------
+
+
+def _extract_json_object(raw_text: str) -> dict[str, Any] | None:
+    if not raw_text:
+        return None
+    cleaned = raw_text.strip()
+    # Strip markdown code fences if present
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE | re.DOTALL).strip()
+    try:
+        obj = json.loads(cleaned)
+        return obj if isinstance(obj, dict) else None
+    except json.JSONDecodeError:
+        pass
+    m = re.search(r"\{.*\}", cleaned, re.DOTALL)
+    if not m:
+        return None
+    try:
+        obj = json.loads(m.group(0))
+        return obj if isinstance(obj, dict) else None
+    except json.JSONDecodeError:
+        return None
+
+
+def call_llm_json(
+    system_prompt: str,
+    user_prompt: str,
+    timeout_s: int = 30,
+) -> tuple[dict[str, Any] | None, str, str | None]:
+    """Call OpenAI first, automatically fall back to local Ollama, then return None.
+
+    Returns (parsed_json_or_none, provider_label, error_notes_or_none).
+    """
+    import requests
+
+    errors: list[str] = []
+
+    # Tier 1: OpenAI
+    openai_key = get_openai_api_key()
+    if openai_key:
+        model_id = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        try:
+            resp = requests.post(
+                "https://api.openai.com/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {openai_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": model_id,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0,
+                },
+                timeout=timeout_s,
+            )
+            if resp.status_code >= 400:
+                raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:240]}")
+            data = resp.json()
+            content = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
+            parsed = _extract_json_object(content)
+            if parsed is not None:
+                log_event(_LOG, logging.INFO, "LLM JSON call succeeded", provider=f"openai/{model_id}")
+                return parsed, f"openai/{model_id}", None
+            raise ValueError(f"Non-JSON response from OpenAI: {content[:160]}")
+        except Exception as exc:
+            err = f"openai failed ({exc})"
+            errors.append(err)
+            log_event(_LOG, logging.WARNING, "OpenAI failed; falling back to local Ollama", error=str(exc))
+
+    # Tier 2: Local Ollama
+    ollama_url = get_ollama_base_url()
+    ollama_model = get_ollama_model()
+    try:
+        resp = requests.post(
+            f"{ollama_url}/api/chat",
+            json={
+                "model": ollama_model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                "format": "json",
+                "stream": False,
+                "options": {"temperature": 0},
+            },
+            timeout=timeout_s,
+        )
+        if resp.status_code >= 400:
+            raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:240]}")
+        data = resp.json()
+        content = (data.get("message") or {}).get("content", "")
+        parsed = _extract_json_object(content)
+        if parsed is not None:
+            log_event(_LOG, logging.INFO, "LLM JSON call succeeded", provider=f"ollama/{ollama_model}")
+            return parsed, f"ollama/{ollama_model}", ("; ".join(errors) or None)
+        raise ValueError(f"Non-JSON response from Ollama: {content[:160]}")
+    except Exception as exc:
+        err = f"ollama failed ({exc})"
+        errors.append(err)
+        log_event(_LOG, logging.WARNING, "Ollama fallback unavailable; using deterministic mode", error=str(exc))
+
+    # Tier 3: Deterministic fallback
+    return None, "deterministic", "; ".join(errors) if errors else "No LLM configured"

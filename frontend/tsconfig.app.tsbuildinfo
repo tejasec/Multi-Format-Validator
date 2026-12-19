@@ -1,1 +1,0 @@
-{"root":["./src/App.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/HeaderBar.tsx","./src/components/IngestionPanel.tsx","./src/components/ValidationControls.tsx","./src/components/ValidationReportPanel.tsx","./src/data/fixtures.ts","./src/lib/api.ts","./src/types/api.ts"],"version":"5.8.3"}

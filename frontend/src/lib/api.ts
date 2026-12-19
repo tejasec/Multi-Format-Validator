@@ -1,4 +1,5 @@
 import type {
+  DocumentsResponse,
   HealthResponse,
   IngestRequest,
   IngestResponse,
@@ -32,6 +33,17 @@ export async function fetchHealth(): Promise<HealthResponse> {
     throw new Error(await readErrorMessage(response));
   }
   return (await response.json()) as HealthResponse;
+}
+
+export async function fetchDocuments(): Promise<DocumentsResponse> {
+  const response = await fetch(`${API_BASE}/documents`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+  return (await response.json()) as DocumentsResponse;
 }
 
 export async function ingestDocument(payload: IngestRequest): Promise<IngestResponse> {

@@ -5,7 +5,7 @@ Description: Multi-Format Input Validator & Gap/Fact-Checker (Winter Hacks 2026)
 Globals:
   Function:
     Runtime: python3.12
-    Timeout: 120
+    Timeout: 300
     MemorySize: 2048
     Environment:
       Variables:
@@ -16,6 +16,9 @@ Globals:
         OLLAMA_MODEL: qwen3:4b
         STAGEHAND_WORKER_URL: http://host.docker.internal:8001
         FASTEMBED_MODEL: BAAI/bge-large-en-v1.5
+        ENABLE_LINK_CHECKS: "true"
+        ENABLE_STRANDS_OLLAMA: "false"
+        ENABLE_LLM_EXTRACTION: "true"
         VERBOSE: "true"
         LOG_LEVEL: INFO
         FIRECRAWL_API_KEY: !Ref FirecrawlApiKey
@@ -47,6 +50,18 @@ Resources:
           Type: Api
           Properties:
             Path: /health
+            Method: get
+
+  DocumentsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: documents.lambda_handler
+      Events:
+        DocumentsApi:
+          Type: Api
+          Properties:
+            Path: /documents
             Method: get
 
   IngestFunction:
