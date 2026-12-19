@@ -69,14 +69,36 @@ fi
 
 if ! curl -sf http://127.0.0.1:3000/health >/dev/null 2>&1; then
   echo "[WebAuto] Starting AWS SAM Local API (:3000)..."
+  # Build a mode-600 --env-vars file so host localhost URLs in .env never override
+  # container-reachable host.docker.internal URLs and API keys stay out of ps aux.
+  SAM_ENV_FILE="/tmp/webauto-sam-env.json"
+  "$ROOT_DIR/.venv/bin/python" - <<PY
+import json, os
+from pathlib import Path
+env = {}
+ef = Path("$ROOT_DIR/.env")
+if ef.exists():
+    for line in ef.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip()
+params = {
+    "OPENSEARCH_URL": "http://host.docker.internal:9200",
+    "OLLAMA_BASE_URL": "http://host.docker.internal:11434",
+    "STAGEHAND_WORKER_URL": "http://host.docker.internal:8001",
+    "LOCALSTACK_URL": "http://host.docker.internal:4566" if env.get("LOCALSTACK_URL") else "",
+    "FIRECRAWL_API_KEY": env.get("FIRECRAWL_API_KEY", ""),
+    "OPENAI_API_KEY": env.get("OPENAI_API_KEY", ""),
+}
+Path("$SAM_ENV_FILE").write_text(json.dumps({"Parameters": params}), encoding="utf-8")
+os.chmod("$SAM_ENV_FILE", 0o600)
+PY
   nohup sam local start-api \
     --port 3000 \
     --add-host host.docker.internal:host-gateway \
     --warm-containers LAZY \
-    --parameter-overrides \
-      "FirecrawlApiKey=${FIRECRAWL_API_KEY:-}" \
-      "OpenAiApiKey=${OPENAI_API_KEY:-}" \
-      "LocalstackUrl=${LOCALSTACK_URL:-}" \
+    --env-vars "$SAM_ENV_FILE" \
     >/tmp/webauto-sam.log 2>&1 &
   echo "sam:$!" >> "$PID_FILE"
   for i in $(seq 1 20); do
