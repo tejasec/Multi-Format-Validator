@@ -16,5 +16,24 @@ services:
       timeout: 5s
       retries: 12
 
+  localstack:
+    image: localstack/localstack:3
+    container_name: validator-localstack
+    profiles: ["localstack"]
+    environment:
+      - SERVICES=s3,dynamodb
+      - AWS_DEFAULT_REGION=us-east-1
+      - EAGER_SERVICE_LOADING=0
+    ports:
+      - "4566:4566"
+    volumes:
+      - localstack-data:/var/lib/localstack
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:4566/_localstack/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
 volumes:
   opensearch-data:
+  localstack-data:

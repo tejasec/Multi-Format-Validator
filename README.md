@@ -32,7 +32,25 @@ flowchart LR
 - **Companion Browser Worker (`worker/`)**: Isolated Python 3.12 service on port `8001` running **CrewAI + Stagehand + Playwright** using native Arch Linux Chromium (`/usr/bin/chromium`).
 - **Vite + React + TypeScript + Tailwind UI (`frontend/`)**: 2-column dashboard with live backend health badge, 1-click **Load Golden Fixtures**, OpenSearch-hydrated doc lists, target selector, validation focus dropdown, **Copy Markdown** / **Download JSON** exports, and collapsible **Action Trace**.
 
-See [ROADMAP_EXTRAS.md](ROADMAP_EXTRAS.md) for deferred post-hackathon upgrades (LocalStack S3/DynamoDB, MCP server wrapper, LiteLLM UI switcher, drift alerts, etc.).
+## Implemented Extras
+- **LocalStack S3 + DynamoDB Persistence (opt-in):** Run `docker compose --profile localstack up -d` and set `LOCALSTACK_URL=http://localhost:4566` (or pass `--parameter-overrides LocalstackUrl=http://host.docker.internal:4566` to SAM). Raw inputs archive to S3 (`webauto-inputs`) and reports persist to DynamoDB (`webauto-reports`), browsable via **`GET /reports`** and the UI **History** drawer.
+- **Persistent Entity Memory (`GET /memory`):** Stores recurring verified entities (date windows, timezones, reachable URLs) in OpenSearch (`validator-memory`) and recalls them on subsequent audits.
+- **MCP Server Wrapper (`mcp_server.py`):** Exposes `health_check`, `list_documents`, `ingest_document`, `validate_input`, `list_reports`, and `list_memory_entities` over stdio (`mcp 2.x` `MCPServer`). Register in Cursor/Claude Desktop/Antigravity:
+  ```json
+  {
+    "mcpServers": {
+      "webauto": {
+        "command": "/path/to/WebAuto/.venv/bin/python",
+        "args": ["/path/to/WebAuto/mcp_server.py"],
+        "env": { "WEBAUTO_API_URL": "http://127.0.0.1:3000" }
+      }
+    }
+  }
+  ```
+- **Runtime LLM Provider Switcher:** Select `Auto (OpenAI → Ollama)`, `Ollama (qwen3:4b)`, `Ollama (gemma4:12b)`, `OpenAI only`, or `Deterministic only` per validation run via UI dropdown or `llm_provider` in `POST /run`.
+- **Revision Diff & SARIF Export:** Compare consecutive runs (**Diff vs. Previous Run** banner showing resolved/new/unchanged items) and export reports as **Markdown**, **JSON**, or **SARIF 2.1.0**.
+- **Drift-Check CLI (`scripts/check_drift.py`):** Re-validates a draft/URL and exits non-zero on findings meeting `--fail-on high|medium|low`. Template workflow in `.github/workflows/drift-check.yml.example`.
+- **Containerized Lambda Deploy Artifacts (`deploy/`):** `deploy/Dockerfile.lambda` (pre-baked FastEmbed weights) and `deploy/DEPLOY_AWS.md` for ECR + AWS Lambda + OpenSearch Serverless.
 
 ## Quick Start (Single Command)
 1. Ensure Docker is running (`sudo systemctl start docker` on Arch/Linux if stopped).

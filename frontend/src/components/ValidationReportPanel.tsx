@@ -10,7 +10,9 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileCode2,
   FileText,
+  GitCompareArrows,
   Globe,
   Info,
   Layers,
@@ -18,10 +20,12 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { isHttpUrl } from '../lib/api';
+import { buildMarkdownReport, buildSarifReport, computeReportDiff } from '../lib/export';
 import type { Severity, ValidationReport } from '../types/api';
 
 interface ValidationReportPanelProps {
   report: ValidationReport | null;
+  previousReport: ValidationReport | null;
   isRunning: boolean;
   loadingStage: string;
 }
@@ -90,47 +94,18 @@ function formatTime(iso: string): string {
 
 export function ValidationReportPanel({
   report,
+  previousReport,
   isRunning,
   loadingStage,
 }: ValidationReportPanelProps) {
   const [traceOpen, setTraceOpen] = useState(false);
+  const [diffOpen, setDiffOpen] = useState(false);
   const [copiedMd, setCopiedMd] = useState(false);
-
-  const buildMarkdown = (r: ValidationReport): string => {
-    const lines: string[] = [
-      `# Validation Report — ${r.target || 'Input'}`,
-      `- **Route Taken:** ${r.route_taken}`,
-      `- **Summary:** ${r.verified.length} verified · ${r.conflicts_or_outdated.length} conflicts · ${r.lacking_or_missing.length} missing`,
-      '',
-    ];
-    if (r.conflicts_or_outdated.length) {
-      lines.push('## Conflicts / Outdated');
-      for (const c of r.conflicts_or_outdated) {
-        lines.push(`- **[${c.severity.toUpperCase()}]** ${c.claim} — Input: \`${c.input_value}\` vs Official: \`${c.official_value}\` (${c.source})`);
-      }
-      lines.push('');
-    }
-    if (r.lacking_or_missing.length) {
-      lines.push('## Lacking / Missing');
-      for (const m of r.lacking_or_missing) {
-        lines.push(`- **[${m.severity.toUpperCase()}]** ${m.missing_field} — ${m.reason}`);
-      }
-      lines.push('');
-    }
-    if (r.verified.length) {
-      lines.push('## Verified');
-      for (const v of r.verified) {
-        lines.push(`- ${v.claim} (${Math.round(v.confidence * 100)}% conf, source: ${v.matched_source})`);
-      }
-      lines.push('');
-    }
-    return lines.join('\n');
-  };
 
   const handleCopyMarkdown = async () => {
     if (!report) return;
     try {
-      await navigator.clipboard.writeText(buildMarkdown(report));
+      await navigator.clipboard.writeText(buildMarkdownReport(report));
       setCopiedMd(true);
       window.setTimeout(() => setCopiedMd(false), 2000);
     } catch {
@@ -138,15 +113,30 @@ export function ValidationReportPanel({
     }
   };
 
-  const handleDownloadJson = () => {
-    if (!report) return;
-    const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+  const triggerDownload = (filename: string, content: string, mime: string) => {
+    const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `validation-report-${(report.target || 'draft').replace(/[^a-z0-9._-]+/gi, '-')}.json`;
+    a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadJson = () => {
+    if (!report) return;
+    const slug = (report.target || 'draft').replace(/[^a-z0-9._-]+/gi, '-');
+    triggerDownload(`validation-report-${slug}.json`, JSON.stringify(report, null, 2), 'application/json');
+  };
+
+  const handleDownloadSarif = () => {
+    if (!report) return;
+    const slug = (report.target || 'draft').replace(/[^a-z0-9._-]+/gi, '-');
+    triggerDownload(
+      `validation-report-${slug}.sarif`,
+      JSON.stringify(buildSarifReport(report), null, 2),
+      'application/sarif+json'
+    );
   };
 
   if (isRunning) {
@@ -291,29 +281,120 @@ export function ValidationReportPanel({
           </div>
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-2.5">
-          <button
-            type="button"
-            onClick={() => void handleCopyMarkdown()}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-50"
-          >
-            {copiedMd ? (
-              <Check className="h-3.5 w-3.5 text-emerald-600" />
-            ) : (
-              <Copy className="h-3.5 w-3.5 text-slate-500" />
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {report.llm_provider_used && (
+              <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-medium text-slate-600">
+                Engine: {report.llm_provider_used}
+              </span>
             )}
-            <span>{copiedMd ? 'Copied Markdown' : 'Copy Markdown'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleDownloadJson}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-50"
-          >
-            <Download className="h-3.5 w-3.5 text-slate-500" />
-            <span>Download JSON</span>
-          </button>
+            {report.persisted?.stored && (
+              <span className="rounded-md bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-700">
+                Saved to DynamoDB
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleCopyMarkdown()}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-50"
+            >
+              {copiedMd ? (
+                <Check className="h-3.5 w-3.5 text-emerald-600" />
+              ) : (
+                <Copy className="h-3.5 w-3.5 text-slate-500" />
+              )}
+              <span>{copiedMd ? 'Copied Markdown' : 'Copy Markdown'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadJson}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5 text-slate-500" />
+              <span>Download JSON</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadSarif}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-50"
+            >
+              <FileCode2 className="h-3.5 w-3.5 text-slate-500" />
+              <span>Download SARIF</span>
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* Diff vs. Previous Run */}
+      {previousReport && (() => {
+        const diff = computeReportDiff(previousReport, report);
+        return (
+          <section className="overflow-hidden rounded-xl border border-indigo-200 bg-indigo-50/40">
+            <button
+              type="button"
+              onClick={() => setDiffOpen((open) => !open)}
+              className="flex w-full flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-left text-xs transition hover:bg-indigo-50"
+            >
+              <div className="flex items-center gap-2 font-semibold text-indigo-950">
+                <GitCompareArrows className="h-4 w-4 text-indigo-600" />
+                <span>Diff vs. Previous Run</span>
+              </div>
+              <div className="flex items-center gap-2 text-[11px] font-semibold tabular-nums">
+                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-emerald-800">
+                  {diff.resolved.length} resolved
+                </span>
+                <span className="rounded-full bg-rose-100 px-2 py-0.5 text-rose-800">
+                  {diff.added.length} new
+                </span>
+                <span className="rounded-full bg-slate-200 px-2 py-0.5 text-slate-700">
+                  {diff.persistent.length} unchanged
+                </span>
+                {diffOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5 text-indigo-600" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 text-indigo-600" />
+                )}
+              </div>
+            </button>
+            {diffOpen && (
+              <div className="grid grid-cols-1 gap-3 border-t border-indigo-200 bg-white p-3 text-xs sm:grid-cols-3">
+                <div>
+                  <p className="mb-1 text-[10px] font-bold uppercase text-emerald-700">Resolved</p>
+                  {diff.resolved.length === 0 ? (
+                    <p className="text-[11px] text-slate-400">None</p>
+                  ) : (
+                    diff.resolved.map((d, i) => (
+                      <p key={i} className="text-[11px] text-slate-700">• {d.label}</p>
+                    ))
+                  )}
+                </div>
+                <div>
+                  <p className="mb-1 text-[10px] font-bold uppercase text-rose-700">New</p>
+                  {diff.added.length === 0 ? (
+                    <p className="text-[11px] text-slate-400">None</p>
+                  ) : (
+                    diff.added.map((d, i) => (
+                      <p key={i} className="text-[11px] text-slate-700">• {d.label}</p>
+                    ))
+                  )}
+                </div>
+                <div>
+                  <p className="mb-1 text-[10px] font-bold uppercase text-slate-500">Unchanged</p>
+                  {diff.persistent.length === 0 ? (
+                    <p className="text-[11px] text-slate-400">None</p>
+                  ) : (
+                    diff.persistent.map((d, i) => (
+                      <p key={i} className="text-[11px] text-slate-700">• {d.label}</p>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })()}
 
       {/* Section 1: Conflicts / Outdated */}
       <section className="space-y-2.5">

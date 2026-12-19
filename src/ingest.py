@@ -304,6 +304,16 @@ def lambda_handler(event, context):
             source_url=source_url,
         )
 
+        # Optional LocalStack S3 raw-input archive (graceful no-op when unset)
+        from storage import put_raw_input
+
+        raw_bytes = (
+            base64.b64decode(content_b64)
+            if content_b64
+            else (raw_text or "").encode("utf-8")
+        )
+        s3_result = put_raw_input(bucket=bucket, source_type=source_type, filename=filename, raw_bytes=raw_bytes)
+
         return json_response(
             200,
             {
@@ -318,6 +328,7 @@ def lambda_handler(event, context):
                 "opensearch_index": index_name,
                 "opensearch_target": get_opensearch_url(),
                 "doc_ids": doc_ids,
+                "s3_archive": s3_result,
             },
         )
     except FireCrawlUnavailableError as exc:

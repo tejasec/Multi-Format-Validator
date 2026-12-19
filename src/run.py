@@ -17,10 +17,12 @@ from pathlib import Path
 from typing import Any
 
 import requests
+from memory import persist_verified_entities, recall_entities
 from shared import (
     ROUTE_BROWSER,
     ROUTE_FIRECRAWL,
     ROUTE_LOCAL_DOCS,
+    VALID_LLM_PROVIDERS,
     VALID_SEVERITIES,
     FireCrawlUnavailableError,
     OpenSearchUnavailableError,
@@ -40,6 +42,7 @@ from shared import (
     search_bucket,
     utc_now_iso,
 )
+from storage import save_report
 
 logger = get_logger("webauto.run")
 
@@ -172,11 +175,20 @@ def detect_domain(target_text: str, requested: str | None = None) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _build_strands_models() -> list[tuple[Any, str]]:
-    """Build ordered Strands Agent model candidates: OpenAI first, then local Ollama."""
+def _build_strands_models(
+    provider_override: str = "auto",
+    ollama_model_override: str | None = None,
+) -> list[tuple[Any, str]]:
+    """Build ordered Strands Agent model candidates honoring provider_override."""
+    mode = (provider_override or "auto").strip().lower()
+    if mode not in VALID_LLM_PROVIDERS:
+        mode = "auto"
+    if mode == "deterministic":
+        return []
+
     candidates: list[tuple[Any, str]] = []
     openai_key = get_openai_api_key()
-    if openai_key:
+    if mode in {"auto", "openai"} and openai_key:
         try:
             from strands.models.openai import OpenAIModel
 
@@ -198,16 +210,17 @@ def _build_strands_models() -> list[tuple[Any, str]]:
         except Exception as exc:
             log_event(logger, logging.WARNING, "Failed to initialize Strands OpenAIModel", error=str(exc))
 
-    ollama_url = get_ollama_base_url()
-    ollama_model = get_ollama_model()
-    try:
-        resp = requests.get(f"{ollama_url}/api/tags", timeout=1.5)
-        if resp.status_code == 200:
-            from strands.models.ollama import OllamaModel
+    if mode in {"auto", "ollama"}:
+        ollama_url = get_ollama_base_url()
+        ollama_model = (ollama_model_override or "").strip() or get_ollama_model()
+        try:
+            resp = requests.get(f"{ollama_url}/api/tags", timeout=1.5)
+            if resp.status_code == 200:
+                from strands.models.ollama import OllamaModel
 
-            candidates.append((OllamaModel(host=ollama_url, model_id=ollama_model), f"ollama/{ollama_model}"))
-    except Exception as exc:
-        log_event(logger, logging.WARNING, "Strands OllamaModel unavailable", error=str(exc))
+                candidates.append((OllamaModel(host=ollama_url, model_id=ollama_model), f"ollama/{ollama_model}"))
+        except Exception as exc:
+            log_event(logger, logging.WARNING, "Strands OllamaModel unavailable", error=str(exc))
 
     return candidates
 
@@ -217,29 +230,46 @@ def _run_strands_orchestration_note(
     allow_browser_action: bool,
     target_url: str | None,
     domain: str,
+    provider_override: str = "auto",
+    ollama_model_override: str | None = None,
 ) -> tuple[str | None, list[dict[str, Any]]]:
-    """Invoke a Strands Agent with real validation @tools (OpenAI -> Ollama -> deterministic)."""
-    candidates = _build_strands_models()
+    """Invoke a Strands Agent with real validation @tools honoring provider_override."""
+    mode = (provider_override or "auto").strip().lower()
+    if mode == "deterministic":
+        return "deterministic", [
+            _trace_step(
+                "strands_orchestrator",
+                f"Strands orchestrator running in deterministic mode (llm_provider=deterministic, domain={domain})",
+            )
+        ]
+
+    candidates = _build_strands_models(mode, ollama_model_override)
     if not candidates:
         log_event(
             logger,
             logging.INFO,
             "Strands Agent running in deterministic local orchestrator mode (no reachable OpenAI/Ollama)",
+            requested_provider=mode,
         )
-        return None, [
+        return "deterministic", [
             _trace_step(
                 "strands_orchestrator",
-                f"Strands orchestrator initialized (deterministic local mode, domain={domain}; OpenAI & Ollama unreachable)",
+                f"Strands orchestrator initialized (deterministic fallback, requested={mode}, domain={domain})",
             )
         ]
 
     trace: list[dict[str, Any]] = []
     for model, label in candidates:
-        if label.startswith("ollama/") and os.getenv("ENABLE_STRANDS_OLLAMA", "false").lower() not in {"1", "true", "yes"}:
+        explicit_ollama = mode == "ollama"
+        if (
+            label.startswith("ollama/")
+            and not explicit_ollama
+            and os.getenv("ENABLE_STRANDS_OLLAMA", "false").lower() not in {"1", "true", "yes"}
+        ):
             trace.append(
                 _trace_step(
                     "strands_orchestrator",
-                    f"Skipping Strands Ollama tool loop ({label}; set ENABLE_STRANDS_OLLAMA=true to enable on CPU)",
+                    f"Skipping Strands Ollama tool loop ({label}; select Ollama provider or set ENABLE_STRANDS_OLLAMA=true)",
                 )
             )
             continue
@@ -750,6 +780,8 @@ def _check_missing_required_fields(
 def _synthesize_firecrawl_findings(
     uncovered_claims: list[dict[str, Any]],
     web_hits: list[dict[str, Any]],
+    provider_override: str = "auto",
+    ollama_model_override: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Evaluate FireCrawl web snippets against uncovered claims (LLM first, deterministic fallback)."""
     if not uncovered_claims or not web_hits:
@@ -767,6 +799,8 @@ def _synthesize_firecrawl_findings(
         ),
         user_prompt=json.dumps({"claims": uncovered_claims[:5], "web_results": web_hits[:4]}, ensure_ascii=False),
         timeout_s=20,
+        provider_override=provider_override,
+        ollama_model_override=ollama_model_override,
     )
     if llm_data and isinstance(llm_data, dict):
         log_event(logger, logging.INFO, "Synthesized FireCrawl evidence via LLM", provider=provider)
@@ -835,6 +869,8 @@ def _check_reference_and_web(
     extraction: dict[str, Any],
     target_text: str,
     domain: str = "auto",
+    provider_override: str = "auto",
+    ollama_model_override: str | None = None,
 ) -> dict[str, Any]:
     """Stage 2: Corrective RAG against OpenSearch `reference` bucket + FireCrawl fallback."""
     claims: list[dict[str, Any]] = extraction["claims"]
@@ -924,7 +960,12 @@ def _check_reference_and_web(
             for hit in web_hits:
                 if hit.get("url"):
                     _append_unique(sources, hit["url"])
-            fc_verified, fc_conflicts = _synthesize_firecrawl_findings(uncovered_claims, web_hits)
+            fc_verified, fc_conflicts = _synthesize_firecrawl_findings(
+                uncovered_claims,
+                web_hits,
+                provider_override=provider_override,
+                ollama_model_override=ollama_model_override,
+            )
             verified.extend(fc_verified)
             conflicts.extend(fc_conflicts)
         except FireCrawlUnavailableError as exc:
@@ -1098,6 +1139,10 @@ def lambda_handler(event, context):
         target_url = (body.get("target_url") or "").strip() or None
         target_doc_id = (body.get("target_doc_id") or "").strip() or None
         requested_domain = (body.get("domain") or "auto").strip().lower()
+        llm_provider = (body.get("llm_provider") or "auto").strip().lower()
+        if llm_provider not in VALID_LLM_PROVIDERS:
+            llm_provider = "auto"
+        ollama_model_override = (body.get("ollama_model") or "").strip() or None
 
         if not query and not target_doc_id:
             return json_response(400, {"error": "Missing 'query' (or 'target') in request body"})
@@ -1111,15 +1156,32 @@ def lambda_handler(event, context):
             target_url=target_url,
             target_doc_id=target_doc_id,
             requested_domain=requested_domain,
+            llm_provider=llm_provider,
+            ollama_model=ollama_model_override,
         )
 
         # Resolve target document text
         target_text, target_label, trace = _resolve_target_text(query, target_doc_id)
         domain = detect_domain(target_text, requested_domain)
 
-        # Strands Agents orchestration step (OpenAI -> Ollama -> deterministic)
-        _, strands_trace = _run_strands_orchestration_note(
-            target_text, allow_browser_action, target_url, domain
+        # Optional entity memory recall from OpenSearch `validator-memory`
+        recalled = recall_entities(target_text, limit=6)
+        if recalled:
+            trace.append(
+                _trace_step(
+                    "memory_recall",
+                    f"Recalled {len(recalled)} prior verified entit(y/ies) from validator-memory",
+                )
+            )
+
+        # Strands Agents orchestration step (honors llm_provider override)
+        provider_used, strands_trace = _run_strands_orchestration_note(
+            target_text,
+            allow_browser_action,
+            target_url,
+            domain,
+            provider_override=llm_provider,
+            ollama_model_override=ollama_model_override,
         )
         trace.extend(strands_trace)
 
@@ -1133,7 +1195,13 @@ def lambda_handler(event, context):
         )
 
         # Stage 2: Corrective RAG + FireCrawl Fallback
-        rag = _check_reference_and_web(extraction, target_text, domain=domain)
+        rag = _check_reference_and_web(
+            extraction,
+            target_text,
+            domain=domain,
+            provider_override=llm_provider,
+            ollama_model_override=ollama_model_override,
+        )
         verified = list(rag["verified"])
         conflicts = list(rag["conflicts_or_outdated"])
         missing = list(rag["lacking_or_missing"])
@@ -1178,15 +1246,36 @@ def lambda_handler(event, context):
             query=query,
             target_label=target_label,
         )
+        report["llm_provider_used"] = provider_used or "deterministic"
+        report["domain"] = domain
+        report["created_at"] = utc_now_iso()
+
+        # Non-fatal entity memory persistence in OpenSearch
+        stored_entities = persist_verified_entities(report)
+        if stored_entities:
+            report["action_trace"].append(
+                _trace_step(
+                    "memory_persist",
+                    f"Stored/updated {stored_entities} verified entit(y/ies) in validator-memory",
+                )
+            )
+
+        # Optional LocalStack DynamoDB persistence (graceful no-op when unset)
+        persisted = save_report(report)
+        report["report_id"] = persisted.get("report_id")
+        report["persisted"] = persisted
+
         log_event(
             logger,
             logging.INFO,
             "Validation run completed",
             route_taken=report["route_taken"],
+            llm_provider_used=report["llm_provider_used"],
             verified=len(report["verified"]),
             conflicts=len(report["conflicts_or_outdated"]),
             missing=len(report["lacking_or_missing"]),
             trace_steps=len(report["action_trace"]),
+            dynamodb_stored=persisted.get("stored"),
         )
         return json_response(200, report)
     except LookupError as exc:

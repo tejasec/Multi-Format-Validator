@@ -12,10 +12,14 @@ Globals:
         OPENSEARCH_URL: http://host.docker.internal:9200
         OPENSEARCH_REFERENCE_INDEX: validator-reference
         OPENSEARCH_TARGET_INDEX: validator-target
+        OPENSEARCH_MEMORY_INDEX: validator-memory
         OLLAMA_BASE_URL: http://host.docker.internal:11434
         OLLAMA_MODEL: qwen3:4b
         STAGEHAND_WORKER_URL: http://host.docker.internal:8001
         FASTEMBED_MODEL: BAAI/bge-large-en-v1.5
+        LOCALSTACK_URL: !Ref LocalstackUrl
+        LOCALSTACK_S3_BUCKET: webauto-inputs
+        LOCALSTACK_DYNAMODB_TABLE: webauto-reports
         ENABLE_LINK_CHECKS: "true"
         ENABLE_STRANDS_OLLAMA: "false"
         ENABLE_LLM_EXTRACTION: "true"
@@ -38,6 +42,9 @@ Parameters:
     Type: String
     Default: ""
     NoEcho: true
+  LocalstackUrl:
+    Type: String
+    Default: ""
 
 Resources:
   HealthFunction:
@@ -87,6 +94,30 @@ Resources:
           Properties:
             Path: /run
             Method: post
+
+  MemoryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: memory.lambda_handler
+      Events:
+        MemoryApi:
+          Type: Api
+          Properties:
+            Path: /memory
+            Method: get
+
+  ReportsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: reports.lambda_handler
+      Events:
+        ReportsApi:
+          Type: Api
+          Properties:
+            Path: /reports
+            Method: get
 
 Outputs:
   ApiUrl:

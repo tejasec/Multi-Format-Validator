@@ -1,5 +1,6 @@
 import {
   CheckCircle2,
+  History,
   Loader2,
   RefreshCw,
   ShieldCheck,
@@ -15,6 +16,8 @@ interface HeaderBarProps {
   onRefreshHealth: () => void;
   onLoadFixtures: () => void;
   loadingFixtures: boolean;
+  onOpenHistory: () => void;
+  historyCount: number;
 }
 
 export function HeaderBar({
@@ -24,6 +27,8 @@ export function HeaderBar({
   onRefreshHealth,
   onLoadFixtures,
   loadingFixtures,
+  onOpenHistory,
+  historyCount,
 }: HeaderBarProps) {
   const osUp = health?.opensearch?.reachable;
   const ollamaUp = health?.ollama?.reachable;
@@ -101,6 +106,20 @@ export function HeaderBar({
               </span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={onOpenHistory}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+          >
+            <History className="h-3.5 w-3.5 text-slate-500" />
+            <span>History</span>
+            {historyCount > 0 && (
+              <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 tabular-nums">
+                {historyCount}
+              </span>
+            )}
+          </button>
 
           <button
             type="button"

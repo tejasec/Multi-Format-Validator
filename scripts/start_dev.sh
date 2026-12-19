@@ -76,6 +76,7 @@ if ! curl -sf http://127.0.0.1:3000/health >/dev/null 2>&1; then
     --parameter-overrides \
       "FirecrawlApiKey=${FIRECRAWL_API_KEY:-}" \
       "OpenAiApiKey=${OPENAI_API_KEY:-}" \
+      "LocalstackUrl=${LOCALSTACK_URL:-}" \
     >/tmp/webauto-sam.log 2>&1 &
   echo "sam:$!" >> "$PID_FILE"
   for i in $(seq 1 20); do

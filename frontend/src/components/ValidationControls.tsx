@@ -1,11 +1,14 @@
 import { AlertCircle, Globe, Loader2, Play } from 'lucide-react';
-import type { ValidationDomain } from '../types/api';
+import type { LlmProvider, ValidationDomain } from '../types/api';
 
 interface ValidationControlsProps {
   query: string;
   onQueryChange: (value: string) => void;
   domain: ValidationDomain;
   onDomainChange: (value: ValidationDomain) => void;
+  llmProvider: LlmProvider;
+  ollamaModel: string;
+  onLlmChoiceChange: (provider: LlmProvider, ollamaModel: string) => void;
   allowBrowserAction: boolean;
   onAllowBrowserActionChange: (value: boolean) => void;
   workerReachable: boolean | undefined;
@@ -23,6 +26,9 @@ export function ValidationControls({
   onQueryChange,
   domain,
   onDomainChange,
+  llmProvider,
+  ollamaModel,
+  onLlmChoiceChange,
   allowBrowserAction,
   onAllowBrowserActionChange,
   workerReachable,
@@ -34,6 +40,7 @@ export function ValidationControls({
   runError,
   latestTargetName,
 }: ValidationControlsProps) {
+  const llmSelectValue = llmProvider === 'ollama' ? `ollama:${ollamaModel}` : llmProvider;
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
       <div className="mb-3">
@@ -73,25 +80,54 @@ export function ValidationControls({
           />
         </div>
 
-        <div>
-          <label
-            htmlFor="validation-domain"
-            className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500"
-          >
-            Validation Focus
-          </label>
-          <select
-            id="validation-domain"
-            value={domain}
-            onChange={(e) => onDomainChange(e.target.value as ValidationDomain)}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
-          >
-            <option value="auto">Auto-detect document type</option>
-            <option value="event">Event Brief / Announcement</option>
-            <option value="schedule">Schedule / Agenda</option>
-            <option value="policy">Policy / Compliance Doc</option>
-            <option value="general">General Fact-Check</option>
-          </select>
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <div>
+            <label
+              htmlFor="validation-domain"
+              className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500"
+            >
+              Validation Focus
+            </label>
+            <select
+              id="validation-domain"
+              value={domain}
+              onChange={(e) => onDomainChange(e.target.value as ValidationDomain)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
+            >
+              <option value="auto">Auto-detect</option>
+              <option value="event">Event Brief</option>
+              <option value="schedule">Schedule / Agenda</option>
+              <option value="policy">Policy / Compliance</option>
+              <option value="general">General Fact-Check</option>
+            </select>
+          </div>
+          <div>
+            <label
+              htmlFor="llm-provider"
+              className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-500"
+            >
+              LLM Provider
+            </label>
+            <select
+              id="llm-provider"
+              value={llmSelectValue}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v.startsWith('ollama:')) {
+                  onLlmChoiceChange('ollama', v.slice('ollama:'.length));
+                } else {
+                  onLlmChoiceChange(v as LlmProvider, ollamaModel);
+                }
+              }}
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
+            >
+              <option value="auto">Auto (OpenAI → Ollama)</option>
+              <option value="ollama:qwen3:4b">Ollama (qwen3:4b)</option>
+              <option value="ollama:gemma4:12b">Ollama (gemma4:12b)</option>
+              <option value="openai">OpenAI only</option>
+              <option value="deterministic">Deterministic only</option>
+            </select>
+          </div>
         </div>
 
         {/* Allow Live Browser Action Toggle */}

@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Info } from 'lucide-react';
 import { HeaderBar } from './components/HeaderBar';
+import { HistoryDrawer } from './components/HistoryDrawer';
 import { IngestionPanel } from './components/IngestionPanel';
 import { ValidationControls } from './components/ValidationControls';
 import { ValidationReportPanel } from './components/ValidationReportPanel';
 import { GOLDEN_REFERENCE_FIXTURE, GOLDEN_TARGET_FIXTURE } from './data/fixtures';
-import { fetchDocuments, fetchHealth, ingestDocument, runValidation } from './lib/api';
+import { fetchDocuments, fetchHealth, fetchReports, ingestDocument, runValidation } from './lib/api';
 import type {
   HealthResponse,
   IngestedItem,
   IngestRequest,
+  LlmProvider,
+  ReportHistoryItem,
   ValidationDomain,
   ValidationReport,
 } from './types/api';
@@ -29,6 +32,8 @@ export function App() {
 
   const [query, setQuery] = useState('');
   const [domain, setDomain] = useState<ValidationDomain>('auto');
+  const [llmProvider, setLlmProvider] = useState<LlmProvider>('auto');
+  const [ollamaModel, setOllamaModel] = useState('qwen3:4b');
   const [selectedTargetName, setSelectedTargetName] = useState<string | null>(null);
   const [allowBrowserAction, setAllowBrowserAction] = useState(false);
   const [targetUrl, setTargetUrl] = useState('');
@@ -36,6 +41,24 @@ export function App() {
   const [loadingStage, setLoadingStage] = useState('');
   const [runError, setRunError] = useState<string | null>(null);
   const [report, setReport] = useState<ValidationReport | null>(null);
+  const [previousReport, setPreviousReport] = useState<ValidationReport | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyItems, setHistoryItems] = useState<ReportHistoryItem[]>([]);
+  const [dynamoEnabled, setDynamoEnabled] = useState(false);
+  const [dynamoReason, setDynamoReason] = useState<string | undefined>(undefined);
+
+  const hydrateReports = useCallback(async () => {
+    try {
+      const data = await fetchReports(25);
+      setDynamoEnabled(Boolean(data.enabled));
+      setDynamoReason(data.reason);
+      if (Array.isArray(data.reports) && data.reports.length > 0) {
+        setHistoryItems(data.reports);
+      }
+    } catch {
+      setDynamoEnabled(false);
+    }
+  }, []);
 
   const hydrateDocuments = useCallback(async () => {
     try {
@@ -85,12 +108,13 @@ export function App() {
       if (data.opensearch?.reachable) {
         void hydrateDocuments();
       }
+      void hydrateReports();
     } catch (err) {
       setHealth(null);
       setHealthStatus('error');
       setHealthError(err instanceof Error ? err.message : 'Unable to reach /api/health');
     }
-  }, [hydrateDocuments]);
+  }, [hydrateDocuments, hydrateReports]);
 
   useEffect(() => {
     void checkHealth();
@@ -210,8 +234,26 @@ export function App() {
             ? undefined
             : selectedTargetName || undefined,
         domain,
+        llm_provider: llmProvider,
+        ollama_model: llmProvider === 'ollama' ? ollamaModel : undefined,
       });
+      if (report) {
+        setPreviousReport(report);
+      }
       setReport(result);
+      const entry: ReportHistoryItem = {
+        report_id: result.report_id || `session-${Date.now()}`,
+        created_at: result.created_at || new Date().toISOString(),
+        target: result.target || effectiveQuery,
+        query: effectiveQuery,
+        route_taken: result.route_taken,
+        llm_provider_used: result.llm_provider_used,
+        verified_count: result.verified.length,
+        conflicts_count: result.conflicts_or_outdated.length,
+        missing_count: result.lacking_or_missing.length,
+        report: result,
+      };
+      setHistoryItems((prev) => [entry, ...prev.filter((p) => p.report_id !== entry.report_id)]);
     } catch (err) {
       setRunError(err instanceof Error ? err.message : 'Validation request failed.');
     } finally {
@@ -231,6 +273,33 @@ export function App() {
         onRefreshHealth={() => void checkHealth()}
         onLoadFixtures={() => void handleLoadFixtures()}
         loadingFixtures={loadingFixtures}
+        onOpenHistory={() => {
+          void hydrateReports();
+          setHistoryOpen(true);
+        }}
+        historyCount={historyItems.length}
+      />
+
+      <HistoryDrawer
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        items={historyItems}
+        dynamoEnabled={dynamoEnabled}
+        dynamoReason={dynamoReason}
+        onLoadReport={(item) => {
+          if (item.report) {
+            if (report && report.report_id !== item.report.report_id) {
+              setPreviousReport(report);
+            }
+            setReport(item.report);
+          }
+        }}
+        onCompareReport={(item) => {
+          if (item.report) {
+            setPreviousReport(item.report);
+            showNotice(`Diff baseline set to "${item.target}"`);
+          }
+        }}
       />
 
       {notice && (
@@ -278,6 +347,12 @@ export function App() {
               onQueryChange={setQuery}
               domain={domain}
               onDomainChange={setDomain}
+              llmProvider={llmProvider}
+              ollamaModel={ollamaModel}
+              onLlmChoiceChange={(prov, model) => {
+                setLlmProvider(prov);
+                setOllamaModel(model);
+              }}
               allowBrowserAction={allowBrowserAction}
               onAllowBrowserActionChange={setAllowBrowserAction}
               workerReachable={health?.stagehand_worker?.reachable}
@@ -295,6 +370,7 @@ export function App() {
           <div className="lg:col-span-7 xl:col-span-8">
             <ValidationReportPanel
               report={report}
+              previousReport={previousReport}
               isRunning={isRunning}
               loadingStage={loadingStage}
             />

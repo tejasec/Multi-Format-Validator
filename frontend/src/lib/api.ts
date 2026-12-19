@@ -3,6 +3,7 @@ import type {
   HealthResponse,
   IngestRequest,
   IngestResponse,
+  ReportsResponse,
   RunRequest,
   SourceType,
   ValidationReport,
@@ -58,6 +59,17 @@ export async function ingestDocument(payload: IngestRequest): Promise<IngestResp
   return (await response.json()) as IngestResponse;
 }
 
+export async function fetchReports(limit = 20): Promise<ReportsResponse> {
+  const response = await fetch(`${API_BASE}/reports?limit=${encodeURIComponent(String(limit))}`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  });
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response));
+  }
+  return (await response.json()) as ReportsResponse;
+}
+
 export async function runValidation(payload: RunRequest): Promise<ValidationReport> {
   const response = await fetch(`${API_BASE}/run`, {
     method: 'POST',
@@ -69,8 +81,13 @@ export async function runValidation(payload: RunRequest): Promise<ValidationRepo
   }
   const raw = (await response.json()) as Partial<ValidationReport>;
   return {
+    report_id: raw.report_id,
+    created_at: raw.created_at,
     query: raw.query,
     target: raw.target,
+    domain: raw.domain,
+    llm_provider_used: raw.llm_provider_used,
+    persisted: raw.persisted,
     route_taken: raw.route_taken || 'Local Docs',
     verified: Array.isArray(raw.verified) ? raw.verified : [],
     conflicts_or_outdated: Array.isArray(raw.conflicts_or_outdated)

@@ -648,22 +648,35 @@ def _extract_json_object(raw_text: str) -> dict[str, Any] | None:
         return None
 
 
+VALID_LLM_PROVIDERS: frozenset[str] = frozenset({"auto", "openai", "ollama", "deterministic"})
+
+
 def call_llm_json(
     system_prompt: str,
     user_prompt: str,
     timeout_s: int = 30,
+    provider_override: str = "auto",
+    ollama_model_override: str | None = None,
 ) -> tuple[dict[str, Any] | None, str, str | None]:
-    """Call OpenAI first, automatically fall back to local Ollama, then return None.
+    """Call LLM respecting provider_override ('auto'|'openai'|'ollama'|'deterministic').
 
+    In 'auto' mode: OpenAI first -> local Ollama fallback -> deterministic (None).
     Returns (parsed_json_or_none, provider_label, error_notes_or_none).
     """
     import requests
+
+    mode = (provider_override or "auto").strip().lower()
+    if mode not in VALID_LLM_PROVIDERS:
+        mode = "auto"
+
+    if mode == "deterministic":
+        return None, "deterministic", "LLM disabled by provider='deterministic'"
 
     errors: list[str] = []
 
     # Tier 1: OpenAI
     openai_key = get_openai_api_key()
-    if openai_key:
+    if mode in {"auto", "openai"} and openai_key:
         model_id = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
         try:
             resp = requests.post(
@@ -695,39 +708,42 @@ def call_llm_json(
         except Exception as exc:
             err = f"openai failed ({exc})"
             errors.append(err)
-            log_event(_LOG, logging.WARNING, "OpenAI failed; falling back to local Ollama", error=str(exc))
+            log_event(_LOG, logging.WARNING, "OpenAI failed; falling back if allowed", mode=mode, error=str(exc))
+    elif mode == "openai" and not openai_key:
+        errors.append("OPENAI_API_KEY not configured")
 
     # Tier 2: Local Ollama
-    ollama_url = get_ollama_base_url()
-    ollama_model = get_ollama_model()
-    try:
-        resp = requests.post(
-            f"{ollama_url}/api/chat",
-            json={
-                "model": ollama_model,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                "format": "json",
-                "stream": False,
-                "options": {"temperature": 0},
-            },
-            timeout=timeout_s,
-        )
-        if resp.status_code >= 400:
-            raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:240]}")
-        data = resp.json()
-        content = (data.get("message") or {}).get("content", "")
-        parsed = _extract_json_object(content)
-        if parsed is not None:
-            log_event(_LOG, logging.INFO, "LLM JSON call succeeded", provider=f"ollama/{ollama_model}")
-            return parsed, f"ollama/{ollama_model}", ("; ".join(errors) or None)
-        raise ValueError(f"Non-JSON response from Ollama: {content[:160]}")
-    except Exception as exc:
-        err = f"ollama failed ({exc})"
-        errors.append(err)
-        log_event(_LOG, logging.WARNING, "Ollama fallback unavailable; using deterministic mode", error=str(exc))
+    if mode in {"auto", "ollama"}:
+        ollama_url = get_ollama_base_url()
+        ollama_model = (ollama_model_override or "").strip() or get_ollama_model()
+        try:
+            resp = requests.post(
+                f"{ollama_url}/api/chat",
+                json={
+                    "model": ollama_model,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "format": "json",
+                    "stream": False,
+                    "options": {"temperature": 0},
+                },
+                timeout=timeout_s,
+            )
+            if resp.status_code >= 400:
+                raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:240]}")
+            data = resp.json()
+            content = (data.get("message") or {}).get("content", "")
+            parsed = _extract_json_object(content)
+            if parsed is not None:
+                log_event(_LOG, logging.INFO, "LLM JSON call succeeded", provider=f"ollama/{ollama_model}")
+                return parsed, f"ollama/{ollama_model}", ("; ".join(errors) or None)
+            raise ValueError(f"Non-JSON response from Ollama: {content[:160]}")
+        except Exception as exc:
+            err = f"ollama failed ({exc})"
+            errors.append(err)
+            log_event(_LOG, logging.WARNING, "Ollama fallback unavailable; using deterministic mode", error=str(exc))
 
     # Tier 3: Deterministic fallback
     return None, "deterministic", "; ".join(errors) if errors else "No LLM configured"

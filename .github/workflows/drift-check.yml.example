@@ -1,0 +1,24 @@
+# Rename to drift-check.yml when pointing at a deployed WebAuto API endpoint.
+name: WebAuto Drift Check
+
+on:
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - name: Run scheduled validation drift check
+        env:
+          WEBAUTO_API_URL: ${{ secrets.WEBAUTO_API_URL }}
+        run: |
+          python scripts/check_drift.py \
+            --query "Validate fixtures/target_draft.md against the Reference Knowledge Base" \
+            --fail-on high

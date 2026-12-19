@@ -1,0 +1,23 @@
+# Container-image AWS Lambda Dockerfile for WebAuto (pre-baked FastEmbed model).
+# Eliminates cold-start 1.2GB downloads when deploying to Amazon ECR + AWS Lambda (Image).
+FROM public.ecr.aws/lambda/python:3.12
+
+ARG FASTEMBED_MODEL=BAAI/bge-small-en-v1.5
+ENV FASTEMBED_MODEL=${FASTEMBED_MODEL}
+ENV FASTEMBED_CACHE_PATH=/opt/fastembed_cache
+
+COPY src/requirements.txt ${LAMBDA_TASK_ROOT}/requirements.txt
+RUN pip install --no-cache-dir -r ${LAMBDA_TASK_ROOT}/requirements.txt
+
+# Pre-bake FastEmbed ONNX weights inside the container image
+RUN mkdir -p ${FASTEMBED_CACHE_PATH} && python -c "\
+from fastembed import TextEmbedding; \
+TextEmbedding(model_name='${FASTEMBED_MODEL}', cache_dir='${FASTEMBED_CACHE_PATH}'); \
+print('Cached ${FASTEMBED_MODEL}')"
+
+COPY src/ ${LAMBDA_TASK_ROOT}/
+
+# Override CMD per Lambda function in template/SAM:
+#   health.lambda_handler | documents.lambda_handler | ingest.lambda_handler
+#   run.lambda_handler    | memory.lambda_handler    | reports.lambda_handler
+CMD ["run.lambda_handler"]

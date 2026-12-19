@@ -13,6 +13,8 @@ export type Severity = 'high' | 'medium' | 'low';
 
 export type ValidationDomain = 'auto' | 'event' | 'schedule' | 'policy' | 'general';
 
+export type LlmProvider = 'auto' | 'openai' | 'ollama' | 'deterministic';
+
 export interface DocumentSummary {
   bucket: Bucket;
   filename: string;
@@ -91,6 +93,34 @@ export interface RunRequest {
   target_url?: string;
   target_doc_id?: string;
   domain?: ValidationDomain;
+  llm_provider?: LlmProvider;
+  ollama_model?: string;
+}
+
+export interface PersistedMeta {
+  stored: boolean;
+  report_id?: string;
+  table?: string;
+  reason?: string;
+}
+
+export interface ReportHistoryItem {
+  report_id: string;
+  created_at: string;
+  target: string;
+  query: string;
+  route_taken: string;
+  llm_provider_used?: string;
+  verified_count: number;
+  conflicts_count: number;
+  missing_count: number;
+  report: ValidationReport | null;
+}
+
+export interface ReportsResponse {
+  enabled: boolean;
+  reports: ReportHistoryItem[];
+  reason?: string;
 }
 
 export interface VerifiedItem {
@@ -124,8 +154,13 @@ export interface ActionTraceStep {
 }
 
 export interface ValidationReport {
+  report_id?: string;
+  created_at?: string;
   query?: string;
   target?: string;
+  domain?: string;
+  llm_provider_used?: string;
+  persisted?: PersistedMeta;
   route_taken: string;
   verified: VerifiedItem[];
   conflicts_or_outdated: ConflictItem[];
