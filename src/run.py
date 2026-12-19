@@ -35,6 +35,8 @@ from shared import (
     get_ollama_base_url,
     get_ollama_model,
     get_openai_api_key,
+    get_openai_base_url,
+    get_openai_model,
     get_opensearch_url,
     get_stagehand_worker_url,
     json_response,
@@ -192,16 +194,20 @@ def _build_strands_models(
         try:
             from strands.models.openai import OpenAIModel
 
-            model_id = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+            model_id = get_openai_model()
+            base_url = get_openai_base_url()
             openai_timeout = float(os.getenv("OPENAI_TIMEOUT", "12"))
+            client_args: dict[str, Any] = {
+                "api_key": openai_key,
+                "timeout": openai_timeout,
+                "max_retries": 0,
+            }
+            if base_url:
+                client_args["base_url"] = base_url
             candidates.append(
                 (
                     OpenAIModel(
-                        client_args={
-                            "api_key": openai_key,
-                            "timeout": openai_timeout,
-                            "max_retries": 0,
-                        },
+                        client_args=client_args,
                         model_id=model_id,
                     ),
                     f"openai/{model_id}",

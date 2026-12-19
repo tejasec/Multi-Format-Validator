@@ -29,12 +29,22 @@ def _try_crewai_synthesis(
     page_result: dict[str, Any],
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Run CrewAI 3-agent orchestration with OpenAI -> local Ollama -> deterministic fallback."""
-    openai_key = (os.getenv("OPENAI_API_KEY") or os.getenv("MODEL_API_KEY") or "").strip()
+    openai_key = (
+        os.getenv("OPENAI_API_KEY")
+        or os.getenv("PRUNE_API_KEY")
+        or os.getenv("MODEL_API_KEY")
+        or ""
+    ).strip()
+    openai_base_url = (os.getenv("OPENAI_BASE_URL") or "").strip().rstrip("/")
+    openai_model = (os.getenv("OPENAI_MODEL") or "gpt-4o-mini").strip()
     enable_ollama_crew = os.getenv("ENABLE_CREWAI_OLLAMA", "false").lower() in {"1", "true", "yes"}
     candidates: list[tuple[str, dict[str, Any]]] = []
     if openai_key:
+        kwargs: dict[str, Any] = {"api_key": openai_key}
+        if openai_base_url:
+            kwargs["base_url"] = openai_base_url
         candidates.append(
-            (os.getenv("CREWAI_MODEL", "openai/gpt-4o-mini"), {"api_key": openai_key})
+            (os.getenv("CREWAI_MODEL") or f"openai/{openai_model}", kwargs)
         )
     if enable_ollama_crew:
         ollama_base = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")

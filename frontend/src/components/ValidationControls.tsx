@@ -121,10 +121,10 @@ export function ValidationControls({
               }}
               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
             >
-              <option value="auto">Auto (OpenAI → Ollama)</option>
+              <option value="auto">Auto (Cloud API → Ollama)</option>
               <option value="ollama:qwen3:4b">Ollama (qwen3:4b)</option>
               <option value="ollama:gemma4:12b">Ollama (gemma4:12b)</option>
-              <option value="openai">OpenAI only</option>
+              <option value="openai">Cloud API (configured)</option>
               <option value="deterministic">Deterministic only</option>
             </select>
           </div>

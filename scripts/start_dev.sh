@@ -89,7 +89,9 @@ params = {
     "STAGEHAND_WORKER_URL": "http://host.docker.internal:8001",
     "LOCALSTACK_URL": "http://host.docker.internal:4566" if env.get("LOCALSTACK_URL") else "",
     "FIRECRAWL_API_KEY": env.get("FIRECRAWL_API_KEY", ""),
-    "OPENAI_API_KEY": env.get("OPENAI_API_KEY", ""),
+    "OPENAI_API_KEY": env.get("OPENAI_API_KEY") or env.get("PRUNE_API_KEY") or env.get("MODEL_API_KEY") or "",
+    "OPENAI_BASE_URL": env.get("OPENAI_BASE_URL") or "https://api.openai.com/v1",
+    "OPENAI_MODEL": env.get("OPENAI_MODEL") or "gpt-4o-mini",
 }
 Path("$SAM_ENV_FILE").write_text(json.dumps({"Parameters": params}), encoding="utf-8")
 os.chmod("$SAM_ENV_FILE", 0o600)

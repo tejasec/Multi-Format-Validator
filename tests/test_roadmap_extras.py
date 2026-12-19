@@ -180,5 +180,43 @@ def test_live_localstack_s3_and_dynamodb_roundtrip(monkeypatch):
     assert any(item["report_id"] == "rpt-live-test" for item in listed["reports"])
 
 
+def test_custom_openai_compatible_base_url_and_prune_key(monkeypatch):
+    import requests
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("PRUNE_API_KEY", "prune_test_dummy")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://api.withprune.com/v1/")
+    monkeypatch.setenv("OPENAI_MODEL", "gemini-2.5-flash")
+
+    seen_calls = []
+
+    def _fake_post(url, headers=None, json=None, timeout=None):
+        seen_calls.append({"url": url, "auth": (headers or {}).get("Authorization"), "json": dict(json or {})})
+        m = MagicMock()
+        if len(seen_calls) == 1:
+            # Simulate a provider rejecting response_format
+            m.status_code = 400
+            m.text = "Unsupported parameter: response_format"
+            return m
+        m.status_code = 200
+        m.json.return_value = {
+            "choices": [{"message": {"content": '{"verified": true}'}}],
+            "prune_metadata": {"cache_hit": False},
+        }
+        return m
+
+    monkeypatch.setattr(requests, "post", _fake_post)
+    parsed, provider, err = shared.call_llm_json("sys", "usr", provider_override="openai")
+    assert parsed == {"verified": True}
+    assert provider == "openai/gemini-2.5-flash"
+    assert err is None
+    assert len(seen_calls) == 2
+    assert seen_calls[0]["url"] == "https://api.withprune.com/v1/chat/completions"
+    assert seen_calls[0]["auth"] == "Bearer prune_test_dummy"
+    assert seen_calls[0]["json"]["model"] == "gemini-2.5-flash"
+    assert "response_format" in seen_calls[0]["json"]
+    assert "response_format" not in seen_calls[1]["json"]
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v", "-s"]))

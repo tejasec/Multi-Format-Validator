@@ -27,6 +27,8 @@ Globals:
         LOG_LEVEL: INFO
         FIRECRAWL_API_KEY: !Ref FirecrawlApiKey
         OPENAI_API_KEY: !Ref OpenAiApiKey
+        OPENAI_BASE_URL: !Ref OpenAiBaseUrl
+        OPENAI_MODEL: !Ref OpenAiModel
   Api:
     Cors:
       AllowMethods: "'GET,POST,OPTIONS'"
@@ -42,6 +44,12 @@ Parameters:
     Type: String
     Default: ""
     NoEcho: true
+  OpenAiBaseUrl:
+    Type: String
+    Default: "https://api.openai.com/v1"
+  OpenAiModel:
+    Type: String
+    Default: "gpt-4o-mini"
   LocalstackUrl:
     Type: String
     Default: ""

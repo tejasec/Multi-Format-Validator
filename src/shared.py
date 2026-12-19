@@ -132,7 +132,21 @@ def get_firecrawl_api_key() -> str:
 
 
 def get_openai_api_key() -> str:
-    return (os.getenv("OPENAI_API_KEY") or os.getenv("MODEL_API_KEY") or "").strip()
+    return (
+        os.getenv("OPENAI_API_KEY")
+        or os.getenv("PRUNE_API_KEY")
+        or os.getenv("MODEL_API_KEY")
+        or ""
+    ).strip()
+
+
+def get_openai_base_url() -> str:
+    raw = (os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1").strip().rstrip("/")
+    return raw
+
+
+def get_openai_model() -> str:
+    return (os.getenv("OPENAI_MODEL") or "gpt-4o-mini").strip()
 
 
 # ---------------------------------------------------------------------------
@@ -674,43 +688,50 @@ def call_llm_json(
 
     errors: list[str] = []
 
-    # Tier 1: OpenAI
+    # Tier 1: OpenAI / OpenAI-compatible provider (Prune, Gemini, Groq, OpenRouter, etc.)
     openai_key = get_openai_api_key()
     if mode in {"auto", "openai"} and openai_key:
-        model_id = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        model_id = get_openai_model()
+        endpoint = f"{get_openai_base_url()}/chat/completions"
         try:
-            resp = requests.post(
-                "https://api.openai.com/v1/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {openai_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "model": model_id,
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                    "response_format": {"type": "json_object"},
-                    "temperature": 0,
-                },
-                timeout=timeout_s,
-            )
+            body: dict[str, Any] = {
+                "model": model_id,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                "response_format": {"type": "json_object"},
+                "temperature": 0,
+            }
+            headers = {
+                "Authorization": f"Bearer {openai_key}",
+                "Content-Type": "application/json",
+            }
+            resp = requests.post(endpoint, headers=headers, json=body, timeout=timeout_s)
+            if resp.status_code == 400 and "response_format" in (resp.text or "").lower():
+                body.pop("response_format", None)
+                resp = requests.post(endpoint, headers=headers, json=body, timeout=timeout_s)
             if resp.status_code >= 400:
                 raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:240]}")
             data = resp.json()
             content = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
             parsed = _extract_json_object(content)
             if parsed is not None:
-                log_event(_LOG, logging.INFO, "LLM JSON call succeeded", provider=f"openai/{model_id}")
+                log_event(
+                    _LOG,
+                    logging.INFO,
+                    "LLM JSON call succeeded",
+                    provider=f"openai/{model_id}",
+                    base_url=get_openai_base_url(),
+                )
                 return parsed, f"openai/{model_id}", None
-            raise ValueError(f"Non-JSON response from OpenAI: {content[:160]}")
+            raise ValueError(f"Non-JSON response from {endpoint}: {content[:160]}")
         except Exception as exc:
             err = f"openai failed ({exc})"
             errors.append(err)
-            log_event(_LOG, logging.WARNING, "OpenAI failed; falling back if allowed", mode=mode, error=str(exc))
+            log_event(_LOG, logging.WARNING, "Cloud LLM failed; falling back if allowed", mode=mode, base_url=get_openai_base_url(), error=str(exc))
     elif mode == "openai" and not openai_key:
-        errors.append("OPENAI_API_KEY not configured")
+        errors.append("OPENAI_API_KEY / PRUNE_API_KEY not configured")
 
     # Tier 2: Local Ollama
     if mode in {"auto", "ollama"}:
