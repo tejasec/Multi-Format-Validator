@@ -18,7 +18,7 @@ from stagehand_tool import run_browser_extract, utc_now_iso
 
 
 def _log(level: str, message: str, **fields: Any) -> None:
-    payload = {"ts": utc_now_iso(), "level": level, "logger": "webauto.worker.flow", "message": message, **fields}
+    payload = {"ts": utc_now_iso(), "level": level, "logger": "multi_format_validator.worker.flow", "message": message, **fields}
     print(json.dumps(payload, ensure_ascii=False), file=sys.stderr, flush=True)
 
 

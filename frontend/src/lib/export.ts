@@ -58,7 +58,7 @@ export function buildSarifReport(r: ValidationReport): Record<string, unknown> {
   const uri = r.target || 'input-draft';
   const results = [
     ...r.conflicts_or_outdated.map((c) => ({
-      ruleId: 'webauto/conflict-or-outdated',
+      ruleId: 'multi-format-validator/conflict-or-outdated',
       level: severityToSarifLevel(c.severity),
       message: {
         text: `${c.claim} (Input: "${c.input_value}" vs Official: "${c.official_value}", Source: ${c.source})`,
@@ -67,7 +67,7 @@ export function buildSarifReport(r: ValidationReport): Record<string, unknown> {
       properties: { severity: c.severity, source: c.source },
     })),
     ...r.lacking_or_missing.map((m) => ({
-      ruleId: 'webauto/lacking-or-missing',
+      ruleId: 'multi-format-validator/lacking-or-missing',
       level: severityToSarifLevel(m.severity),
       message: { text: `Missing "${m.missing_field}": ${m.reason}` },
       locations: [{ physicalLocation: { artifactLocation: { uri } } }],
@@ -82,15 +82,15 @@ export function buildSarifReport(r: ValidationReport): Record<string, unknown> {
       {
         tool: {
           driver: {
-            name: 'WebAuto Multi-Format Input Validator',
-            informationUri: 'https://github.com/tejasec/WebAuto',
+            name: 'Multi-Format Validator',
+            informationUri: 'https://github.com/tejasec/Multi-Format-Validator',
             rules: [
               {
-                id: 'webauto/conflict-or-outdated',
+                id: 'multi-format-validator/conflict-or-outdated',
                 shortDescription: { text: 'Input claim conflicts with or is outdated vs reference.' },
               },
               {
-                id: 'webauto/lacking-or-missing',
+                id: 'multi-format-validator/lacking-or-missing',
                 shortDescription: { text: 'Required detail missing from input.' },
               },
             ],

@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: Multi-Format Input Validator & Gap/Fact-Checker (Winter Hacks 2026)
+Description: Multi-Format Validator (Winter Hacks 2026)
 
 Globals:
   Function:
@@ -18,8 +18,8 @@ Globals:
         STAGEHAND_WORKER_URL: http://host.docker.internal:8001
         FASTEMBED_MODEL: BAAI/bge-large-en-v1.5
         LOCALSTACK_URL: !Ref LocalstackUrl
-        LOCALSTACK_S3_BUCKET: webauto-inputs
-        LOCALSTACK_DYNAMODB_TABLE: webauto-reports
+        LOCALSTACK_S3_BUCKET: multi-format-validator-inputs
+        LOCALSTACK_DYNAMODB_TABLE: multi-format-validator-reports
         ENABLE_LINK_CHECKS: "true"
         ENABLE_STRANDS_OLLAMA: "false"
         ENABLE_LLM_EXTRACTION: "true"

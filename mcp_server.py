@@ -1,4 +1,4 @@
-"""WebAuto MCP Server Wrapper (using mcp 2.x MCPServer over stdio).
+"""Multi-Format Validator MCP Server Wrapper (using mcp 2.x MCPServer over stdio).
 
 Exposes the local AWS SAM API endpoints as MCP tools so external agents
 (Claude Desktop, Cursor, Antigravity) can ingest documents, run validation,
@@ -17,14 +17,14 @@ from typing import Any
 import requests
 from mcp.server.mcpserver import MCPServer
 
-API_BASE = os.getenv("WEBAUTO_API_URL", "http://127.0.0.1:3000").rstrip("/")
-REQUEST_TIMEOUT = float(os.getenv("WEBAUTO_MCP_TIMEOUT", "120"))
+API_BASE = os.getenv("MULTI_FORMAT_VALIDATOR_API_URL", "http://127.0.0.1:3000").rstrip("/")
+REQUEST_TIMEOUT = float(os.getenv("MULTI_FORMAT_VALIDATOR_MCP_TIMEOUT", "120"))
 
 mcp = MCPServer(
-    name="webauto-validator",
+    name="multi-format-validator",
     instructions=(
         "Tools for ingesting reference/target documents and auditing drafts for "
-        "conflicts, outdated rules, missing fields, and broken links via WebAuto."
+        "conflicts, outdated rules, missing fields, and broken links via Multi-Format Validator."
     ),
 )
 

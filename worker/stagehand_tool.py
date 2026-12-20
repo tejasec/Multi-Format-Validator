@@ -27,7 +27,7 @@ def get_chromium_path() -> str:
 
 
 def _log(level: str, message: str, **fields: Any) -> None:
-    payload = {"ts": utc_now_iso(), "level": level, "logger": "webauto.worker.browser", "message": message, **fields}
+    payload = {"ts": utc_now_iso(), "level": level, "logger": "multi_format_validator.worker.browser", "message": message, **fields}
     print(json.dumps(payload, ensure_ascii=False), file=sys.stderr, flush=True)
 
 
@@ -67,7 +67,7 @@ def inspect_live_page(url: str, query: str = "", timeout_ms: int = 25000) -> dic
         with sync_playwright() as p:
             browser = p.chromium.launch(executable_path=chromium_path, headless=True)
             context = browser.new_context(
-                user_agent="WebAuto-Validator/1.0 (+WinterHacks2026)"
+                user_agent="Multi-Format-Validator/1.0 (+WinterHacks2026)"
             )
             page = context.new_page()
             resp = page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)

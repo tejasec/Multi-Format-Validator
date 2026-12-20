@@ -18,7 +18,7 @@ from shared import (
     log_event,
 )
 
-logger = get_logger("webauto.health")
+logger = get_logger("multi_format_validator.health")
 
 
 def _check_http_service(url: str, timeout_s: float = 1.5) -> dict:
@@ -38,7 +38,7 @@ def lambda_handler(event, context):
 
     body = {
         "status": "ok",
-        "service": "input-validator-gap-checker",
+        "service": "multi-format-validator",
         "opensearch_url": opensearch["url"],
         "opensearch": opensearch,
         "ollama_base_url": ollama_url,

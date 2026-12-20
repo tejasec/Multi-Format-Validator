@@ -7,7 +7,7 @@ import logging
 from shared import get_logger, json_response, log_event
 from storage import list_reports
 
-logger = get_logger("webauto.reports")
+logger = get_logger("multi_format_validator.reports")
 
 
 def lambda_handler(event, context):

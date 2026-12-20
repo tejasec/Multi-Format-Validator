@@ -22,7 +22,7 @@ from shared import (
     utc_now_iso,
 )
 
-logger = get_logger("webauto.memory")
+logger = get_logger("multi_format_validator.memory")
 
 _TZ_RE = re.compile(r"\b(?:IST|UTC|GMT|EST|EDT|PST|PDT|CST|CDT|BST|CET|JST|SGT)\b")
 _URL_RE = re.compile(r"https?://[^\s)>\]\"']+")

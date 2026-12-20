@@ -15,7 +15,7 @@ from typing import Any
 from botocore.config import Config
 from shared import get_logger, log_event, utc_now_iso
 
-_LOG = get_logger("webauto.storage")
+_LOG = get_logger("multi_format_validator.storage")
 
 
 def get_localstack_url() -> str:
@@ -23,11 +23,11 @@ def get_localstack_url() -> str:
 
 
 def get_s3_bucket() -> str:
-    return os.getenv("LOCALSTACK_S3_BUCKET", "webauto-inputs")
+    return os.getenv("LOCALSTACK_S3_BUCKET", "multi-format-validator-inputs")
 
 
 def get_dynamodb_table() -> str:
-    return os.getenv("LOCALSTACK_DYNAMODB_TABLE", "webauto-reports")
+    return os.getenv("LOCALSTACK_DYNAMODB_TABLE", "multi-format-validator-reports")
 
 
 def _boto_kwargs() -> dict[str, Any]:

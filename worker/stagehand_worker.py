@@ -98,7 +98,7 @@ class WorkerHandler(BaseHTTPRequestHandler):
         payload = {
             "ts": utc_now_iso(),
             "level": "INFO",
-            "logger": "webauto.worker.http",
+            "logger": "multi_format_validator.worker.http",
             "message": fmt % args,
         }
         print(json.dumps(payload, ensure_ascii=False), file=sys.stderr, flush=True)
@@ -116,7 +116,7 @@ def main() -> None:
             {
                 "ts": utc_now_iso(),
                 "level": "INFO",
-                "logger": "webauto.worker.http",
+                "logger": "multi_format_validator.worker.http",
                 "message": f"Stagehand worker listening on http://{args.host}:{args.port}",
                 "chromium_path": get_chromium_path(),
             }

@@ -48,7 +48,7 @@ export function HeaderBar({
           </div>
           <div className="min-w-0">
             <h1 className="truncate text-base font-semibold tracking-tight text-slate-900 sm:text-lg">
-              Multi-Format Input Validator &amp; Gap/Fact-Checker
+              Multi-Format Validator
             </h1>
             <p className="truncate text-xs text-slate-500">
               AWS SAM Local · Strands Agents · OpenSearch · FireCrawl · Stagehand

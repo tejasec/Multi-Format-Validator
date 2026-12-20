@@ -1,4 +1,4 @@
-# Container-image AWS Lambda Dockerfile for WebAuto (pre-baked FastEmbed model).
+# Container-image AWS Lambda Dockerfile for Multi-Format Validator (pre-baked FastEmbed model).
 # Eliminates cold-start 1.2GB downloads when deploying to Amazon ECR + AWS Lambda (Image).
 FROM public.ecr.aws/lambda/python:3.12
 

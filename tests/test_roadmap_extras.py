@@ -154,12 +154,12 @@ def test_live_localstack_s3_and_dynamodb_roundtrip(monkeypatch):
         pytest.skip("LocalStack not running on :4566")
 
     monkeypatch.setenv("LOCALSTACK_URL", "http://127.0.0.1:4566")
-    monkeypatch.setenv("LOCALSTACK_S3_BUCKET", "webauto-inputs-test")
-    monkeypatch.setenv("LOCALSTACK_DYNAMODB_TABLE", "webauto-reports-test")
+    monkeypatch.setenv("LOCALSTACK_S3_BUCKET", "multi-format-validator-inputs-test")
+    monkeypatch.setenv("LOCALSTACK_DYNAMODB_TABLE", "multi-format-validator-reports-test")
 
     put_res = storage.put_raw_input("reference", "markdown", "probe.md", b"# LocalStack Probe")
     assert put_res["stored"] is True, put_res
-    assert put_res["uri"].startswith("s3://webauto-inputs-test/")
+    assert put_res["uri"].startswith("s3://multi-format-validator-inputs-test/")
 
     sample_report = {
         "report_id": "rpt-live-test",

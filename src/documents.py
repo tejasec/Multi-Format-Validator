@@ -14,7 +14,7 @@ from shared import (
     log_event,
 )
 
-logger = get_logger("webauto.documents")
+logger = get_logger("multi_format_validator.documents")
 
 
 def lambda_handler(event, context):

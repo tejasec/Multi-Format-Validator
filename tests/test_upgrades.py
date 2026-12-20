@@ -1,4 +1,4 @@
-"""Tests for upgraded WebAuto features: GET /documents, 3-tier LLM fallback,
+"""Tests for upgraded Multi-Format Validator features: GET /documents, 3-tier LLM fallback,
 domain checks, FireCrawl synthesis, link-rot probe, worker contradictions, and multi-format E2E.
 """
 

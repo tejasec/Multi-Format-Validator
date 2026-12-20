@@ -1,4 +1,4 @@
-"""POST /run handler — 4-stage Strands-orchestrated Multi-Format Input Validator & Gap/Fact-Checker.
+"""POST /run handler — 4-stage Strands-orchestrated Multi-Format Validator.
 
 Stages:
   1. Claim & Field Extraction (from target OpenSearch bucket or inline query text).
@@ -46,7 +46,7 @@ from shared import (
 )
 from storage import save_report
 
-logger = get_logger("webauto.run")
+logger = get_logger("multi_format_validator.run")
 
 # ---------------------------------------------------------------------------
 # Regex helpers for grounded claim extraction & cross-checking
@@ -314,7 +314,7 @@ def _run_strands_orchestration_note(
                 model=model,
                 tools=[retrieve_reference_chunks, search_web_firecrawl, verify_live_page_browser],
                 system_prompt=(
-                    "You are the Strands orchestrator for a Multi-Format Input Validator & Gap/Fact-Checker. "
+                    "You are the Strands orchestrator for a Multi-Format Validator. "
                     "Call retrieve_reference_chunks once with the key topic, and summarize the validation plan in 1 concise sentence."
                 ),
                 callback_handler=None,

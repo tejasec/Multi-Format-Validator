@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scheduled / CI drift-check CLI for WebAuto.
+"""Scheduled / CI drift-check CLI for Multi-Format Validator.
 
 Re-validates a target draft or dynamic URL against the Reference Knowledge Base
 and exits non-zero when conflicts or missing items meet --fail-on severity.
@@ -69,7 +69,7 @@ def run_check(
         v = len(report.get("verified") or [])
         c = len(report.get("conflicts_or_outdated") or [])
         m = len(report.get("lacking_or_missing") or [])
-        print(f"[WebAuto Drift Check] route={report.get('route_taken')} | verified={v} conflicts={c} missing={m}")
+        print(f"[Multi-Format Validator Drift Check] route={report.get('route_taken')} | verified={v} conflicts={c} missing={m}")
         for item in report.get("conflicts_or_outdated") or []:
             print(f"  CONFLICT [{str(item.get('severity')).upper()}] {item.get('claim')} -> {item.get('official_value')}")
         for item in report.get("lacking_or_missing") or []:
@@ -79,8 +79,8 @@ def run_check(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run WebAuto drift check and exit non-zero on findings.")
-    parser.add_argument("--api-url", default=os.getenv("WEBAUTO_API_URL", "http://127.0.0.1:3000"))
+    parser = argparse.ArgumentParser(description="Run Multi-Format Validator drift check and exit non-zero on findings.")
+    parser.add_argument("--api-url", default=os.getenv("MULTI_FORMAT_VALIDATOR_API_URL", "http://127.0.0.1:3000"))
     parser.add_argument("--query", required=True, help="Validation instruction or target doc reference")
     parser.add_argument("--url", default=None, help="Optional dynamic registration/event URL")
     parser.add_argument("--domain", default="auto", choices=["auto", "event", "schedule", "policy", "general"])

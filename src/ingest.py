@@ -32,7 +32,7 @@ from shared import (
     utc_now_iso,
 )
 
-logger = get_logger("webauto.ingest")
+logger = get_logger("multi_format_validator.ingest")
 
 _HEADING_RE = re.compile(r"^\s{0,3}(#{1,6})\s+(.+?)\s*$")
 

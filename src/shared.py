@@ -154,7 +154,7 @@ def get_openai_model() -> str:
 # ---------------------------------------------------------------------------
 
 _EMBEDDING_MODELS: dict[str, Any] = {}
-_LOG = get_logger("webauto.shared")
+_LOG = get_logger("multi_format_validator.shared")
 
 
 def get_embedding_model(model_name: str | None = None):
@@ -605,7 +605,7 @@ def check_url_health(url: str, timeout_s: float = 5.0) -> dict[str, Any]:
     """Probe an HTTP(S) URL for broken status codes, redirects, or network failures."""
     import requests
 
-    headers = {"User-Agent": "WebAuto-Validator/1.0 (+WinterHacks2026)"}
+    headers = {"User-Agent": "Multi-Format-Validator/1.0 (+WinterHacks2026)"}
     try:
         resp = requests.head(url, allow_redirects=True, timeout=timeout_s, headers=headers)
         if resp.status_code in {405, 403, 400}:
