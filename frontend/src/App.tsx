@@ -32,7 +32,7 @@ export function App() {
 
   const [query, setQuery] = useState('');
   const [domain, setDomain] = useState<ValidationDomain>('auto');
-  const [llmProvider, setLlmProvider] = useState<LlmProvider>('auto');
+  const [llmProvider, setLlmProvider] = useState<LlmProvider>('deterministic');
   const [ollamaModel, setOllamaModel] = useState('qwen3:4b');
   const [selectedTargetName, setSelectedTargetName] = useState<string | null>(null);
   const [allowBrowserAction, setAllowBrowserAction] = useState(false);
@@ -162,6 +162,7 @@ export function App() {
   };
 
   const handleLoadFixtures = async () => {
+    if (loadingFixtures || isIngesting) return;
     setLoadingFixtures(true);
     setIngestError(null);
     setRunError(null);

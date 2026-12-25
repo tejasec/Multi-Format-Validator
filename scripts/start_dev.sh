@@ -20,7 +20,14 @@ if ! docker info >/dev/null 2>&1; then
   echo "ERROR: Docker daemon is not running. Start it with: sudo systemctl start docker" >&2
   exit 1
 fi
-docker compose up -d
+if ! docker compose up -d; then
+  if docker ps -a --format '{{.Names}}' | grep -qx 'validator-opensearch'; then
+    echo "  Existing 'validator-opensearch' container found; starting it..."
+    docker start validator-opensearch >/dev/null
+  else
+    exit 1
+  fi
+fi
 for i in $(seq 1 30); do
   if curl -sf http://127.0.0.1:9200/_cluster/health >/dev/null 2>&1; then
     echo "  OpenSearch ready."
@@ -62,8 +69,8 @@ else
   echo "[Multi-Format Validator] Browser worker already running on :8001."
 fi
 
-if ! [[ -d "$ROOT_DIR/.aws-sam/build" ]]; then
-  echo "[Multi-Format Validator] Running initial sam build --use-container..."
+if ! [[ -f "$ROOT_DIR/.aws-sam/build/template.yaml" ]]; then
+  echo "[Multi-Format Validator] Running sam build --use-container..."
   sam build --use-container
 fi
 
@@ -99,7 +106,7 @@ PY
   nohup sam local start-api \
     --port 3000 \
     --add-host host.docker.internal:host-gateway \
-    --warm-containers LAZY \
+    --warm-containers EAGER \
     --env-vars "$SAM_ENV_FILE" \
     >/tmp/multi-format-validator-sam.log 2>&1 &
   echo "sam:$!" >> "$PID_FILE"
@@ -114,20 +121,44 @@ else
   echo "[Multi-Format Validator] SAM Local API already listening on :3000."
 fi
 
-# Helper: copy host FastEmbed cache into warm Lambda containers to avoid 1.2GB re-download
+# Helper: ensure host FastEmbed cache exists and copy it into warm Lambda containers
+# to avoid 1.3GB re-downloads (and 300s timeouts) inside IngestFunction / RunFunction.
+ensure_host_cache() {
+  if [[ -d "$CACHE_DIR/models--Qdrant--bge-large-en-v1.5-onnx/snapshots" ]] \
+    && ! ls "$CACHE_DIR"/models--Qdrant--bge-large-en-v1.5-onnx/blobs/*.incomplete >/dev/null 2>&1; then
+    return 0
+  fi
+  if [[ -x "$ROOT_DIR/.venv/bin/python" ]]; then
+    echo "[Multi-Format Validator] Pre-caching FastEmbed model (BAAI/bge-large-en-v1.5) into $CACHE_DIR..."
+    FASTEMBED_CACHE_PATH="$CACHE_DIR" "$ROOT_DIR/.venv/bin/python" -c \
+      "from fastembed import TextEmbedding; TextEmbedding(model_name='BAAI/bge-large-en-v1.5', cache_dir='$CACHE_DIR')" \
+      || echo "  WARN: FastEmbed pre-cache failed; Lambda containers will download on first request."
+  fi
+}
+
 warm_cache_copy() {
-  if [[ ! -d "$CACHE_DIR" ]]; then
+  if [[ ! -d "$CACHE_DIR/models--Qdrant--bge-large-en-v1.5-onnx/snapshots" ]]; then
+    return 0
+  fi
+  if ls "$CACHE_DIR"/models--Qdrant--bge-large-en-v1.5-onnx/blobs/*.incomplete >/dev/null 2>&1; then
+    echo "  WARN: Host FastEmbed cache has incomplete blobs; skipping docker cp."
     return 0
   fi
   for cid in $(docker ps --filter "ancestor=public.ecr.aws/lambda/python:3.12-rapid-x86_64" -q); do
-    if ! docker exec "$cid" test -d /tmp/fastembed_cache/models--Qdrant--bge-large-en-v1.5-onnx/snapshots >/dev/null 2>&1; then
+    mount_src="$(docker inspect --format '{{range .Mounts}}{{.Source}}{{end}}' "$cid" 2>/dev/null || true)"
+    if [[ "$mount_src" != *"/IngestFunction"* && "$mount_src" != *"/RunFunction"* ]]; then
+      continue
+    fi
+    if ! docker exec "$cid" python3 -c "import glob, os, sys; ms = glob.glob('/tmp/fastembed_cache/models--Qdrant--bge-large-en-v1.5-onnx/snapshots/*/model*.onnx'); ok = any(os.path.exists(p) and os.path.getsize(p) > 500_000_000 for p in ms) and not glob.glob('/tmp/fastembed_cache/models--Qdrant--bge-large-en-v1.5-onnx/blobs/*.incomplete'); sys.exit(0 if ok else 1)" >/dev/null 2>&1; then
+      echo "  Copying FastEmbed cache into ${mount_src##*/} (${cid:0:12})..."
       docker exec "$cid" rm -rf /tmp/fastembed_cache >/dev/null 2>&1 || true
       docker cp "$CACHE_DIR" "$cid:/tmp/fastembed_cache" >/dev/null 2>&1 || true
     fi
   done
 }
 
-if [[ "${WARM_CACHE:-1}" == "1" && -d "$CACHE_DIR" ]]; then
+if [[ "${WARM_CACHE:-1}" == "1" ]]; then
+  ensure_host_cache
   echo "[Multi-Format Validator] Pre-warming FastEmbed cache in Lambda containers (if any)..."
   warm_cache_copy
 fi
